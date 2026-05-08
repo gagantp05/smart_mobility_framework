@@ -1,0 +1,109 @@
+// schema.prisma — Smart Mobility Data Models
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Traffic Detection Results ────────────────────────────────────────────────
+model TrafficData {
+  id               String   @id @default(cuid())
+  createdAt        DateTime @default(now())
+
+  // Geographic context
+  locationName     String                          // e.g. "Silk Board Junction"
+  lat              Float
+  lon              Float
+
+  // YOLOv8 output
+  vehicleCount     Int
+  congestionLabel  String                          // "low" | "moderate" | "high" | "critical"
+  congestionScore  Int                             // 1 – 4
+
+  // Raw detection payload (bounding boxes etc.)
+  detectionsJson   Json?
+
+  // FK to alerts that triggered alongside this reading
+  alerts           Alert[]
+
+  @@index([lat, lon])
+  @@index([createdAt])
+}
+
+// ─── Disruption / Alert Feed ──────────────────────────────────────────────────
+model Alert {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  externalId   String?  @unique           // ID from simulated / real tweet feed
+
+  keyword      String                     // "accident" | "delay" | "congestion" | "clear"
+  severity     Int                        // 0 (clear) → 4 (critical)
+  message      String                     // Full alert text
+  source       String   @default("simulated_feed")
+
+  lat          Float
+  lon          Float
+
+  // Optional FK back to the traffic reading this alert was co-located with
+  trafficData      TrafficData? @relation(fields: [trafficDataId], references: [id])
+  trafficDataId    String?
+
+  @@index([keyword])
+  @@index([severity])
+  @@index([lat, lon])
+  @@index([createdAt])
+}
+
+// ─── Crowd-Sourced Road Reports (feeds routing weight logic) ──────────────────
+model CrowdReport {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Who reported (anonymous sessions allowed)
+  reporterName  String?
+  sessionId     String                   // client-generated UUID
+
+  // What happened
+  issueType     IssueType
+  description   String
+  severity      Int      @default(2)     // 1 (minor) → 5 (road closed)
+
+  // Where
+  lat           Float
+  lon           Float
+  roadName      String?
+
+  // Status lifecycle
+  status        ReportStatus @default(PENDING)
+  resolvedAt    DateTime?
+
+  // Routing weight contribution (set by backend logic, read by Dijkstra)
+  weightPenalty Float    @default(1.0)   // multiplier; 1 = no effect, 5 = avoid
+
+  @@index([lat, lon])
+  @@index([issueType])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum IssueType {
+  ACCIDENT
+  FLOODING
+  ROAD_CLOSURE
+  POTHOLE
+  CONSTRUCTION
+  SIGNAL_FAILURE
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  VERIFIED
+  RESOLVED
+  DISMISSED
+}

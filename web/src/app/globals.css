@@ -1,0 +1,107 @@
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Mono:wght@300;400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Base reset ─────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: #F7F6F3;
+  font-family: 'Syne', sans-serif;
+  color: #1a1a1a;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ─── Animations ─────────────────────────────────────────────────── */
+@keyframes pulse-live {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%       { opacity: 0.55; transform: scale(1.25); }
+}
+
+@keyframes drift-h {
+  0%   { transform: translateX(0px); }
+  50%  { transform: translateX(180px); }
+  100% { transform: translateX(0px); }
+}
+
+@keyframes drift-v {
+  0%   { transform: translateY(0px); }
+  50%  { transform: translateY(80px); }
+  100% { transform: translateY(0px); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes countUp {
+  from { transform: translateY(8px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+
+.animate-pulse-live { animation: pulse-live 1.6s ease-in-out infinite; }
+.animate-drift-h    { animation: drift-h linear infinite; }
+.animate-drift-v    { animation: drift-v linear infinite; }
+.animate-fade-in    { animation: fadeIn 0.3s ease forwards; }
+.animate-slide-in   { animation: slideIn 0.25s ease forwards; }
+.animate-count-up   { animation: countUp 0.25s ease forwards; }
+
+/* ─── Scrollbar ──────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d1cfc8; border-radius: 99px; }
+
+/* ─── Mono utility ───────────────────────────────────────────────── */
+.font-mono-dm { font-family: 'DM Mono', monospace; }
+
+/* ─── Card defaults ──────────────────────────────────────────────── */
+.smf-card {
+  background: #ffffff;
+  border: 0.5px solid #e4e2db;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.03);
+}
+
+/* ─── Pill defaults ──────────────────────────────────────────────── */
+.smf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: 'DM Mono', monospace;
+}
+
+/* ─── Sidebar active state ───────────────────────────────────────── */
+.sidebar-item-active {
+  border-left: 2px solid #1D9E75;
+  background: rgba(29,158,117,0.08);
+  color: #1D9E75;
+}
+
+/* ─── Progress bar ───────────────────────────────────────────────── */
+.progress-bar { transition: width 0.4s ease; }
+
+/* ─── Screen reader ──────────────────────────────────────────────── */
+.sr-only {
+  position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0,0,0,0); white-space: nowrap; border-width: 0;
+}
+
+/* ─── Fix Leaflet z-index conflicts ──────────────────────────────── */
+.leaflet-pane { z-index: 10 !important; }
+.leaflet-top, .leaflet-bottom { z-index: 20 !important; }
