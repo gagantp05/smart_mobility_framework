@@ -9,18 +9,6 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS traffic_data (
-    id SERIAL PRIMARY KEY,
-    location VARCHAR(255) NOT NULL,
-    vehicle_count INTEGER NOT NULL,
-    speed_avg FLOAT NOT NULL,
-    congestion_level VARCHAR(50) NOT NULL,
-    timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_traffic_data_location ON traffic_data(location);
-CREATE INDEX idx_traffic_data_timestamp ON traffic_data(timestamp);
-
 CREATE TABLE IF NOT EXISTS detection_logs (
     id SERIAL PRIMARY KEY,
     image_path VARCHAR(500),

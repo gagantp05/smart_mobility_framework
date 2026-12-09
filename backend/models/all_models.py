@@ -12,16 +12,6 @@ class User(Base):
     role = Column(String, default="viewer")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-class TrafficData(Base):
-    __tablename__ = "traffic_data"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    location = Column(String, index=True)
-    vehicle_count = Column(Integer)
-    speed_avg = Column(Float)
-    congestion_level = Column(String)  # low, medium, high
-    timestamp = Column(DateTime(timezone=True), server_default=func.now())
-
 class DetectionLog(Base):
     __tablename__ = "detection_logs"
     

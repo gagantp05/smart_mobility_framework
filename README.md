@@ -1,6 +1,6 @@
 <h1 align="center">🚦 Smart Mobility Framework</h1>
 <p align="center">
-  <strong>AI-Powered Urban Traffic Monitoring using IoT, YOLOv8 & Real-Time Analytics</strong>
+  <strong>Traffic Management for Indian Cities (Bengaluru) — Route Planning, Ambulance Rerouting &amp; Vehicle Counting</strong>
 </p>
 <p align="center">
   <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react" />
@@ -13,47 +13,35 @@
 
 ---
 
-## 📋 Table of Contents
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Project Structure](#project-structure)
-- [Quick Start](#quick-start)
-- [API Documentation](#api-documentation)
-- [Screenshots](#screenshots)
-- [Environment Variables](#environment-variables)
-- [Deployment](#deployment)
-
----
-
 ## 🎯 Overview
 
-Smart Mobility Framework is a full-stack web application that leverages AI and real-time analytics to monitor urban traffic, detect vehicles using YOLOv8, predict congestion levels, and visualize data through an interactive dashboard.
+Smart Mobility Framework is a focused traffic management system for Indian cities like Bengaluru, solving three core problems:
 
-**Key Features:**
-- 🚗 Real-time vehicle detection using YOLOv8 nano model
-- 📊 Live traffic analytics dashboard with charts
-- 🗺️ Traffic congestion heat-map visualization
-- 🔐 JWT-based authentication system
-- 🌙 Dark/Light mode support
-- 📱 Fully responsive design
-- ⚡ Optimized for 8GB RAM systems
+1. **Trip Planning:** Compute the **shortest** (Dijkstra) and **fastest** (A*) routes across Bengaluru junctions.
+2. **Ambulance Routing:** Automatically reroute ambulances around traffic jams using live graph &amp; incident data *(module scaffold ready)*.
+3. **Vehicle Detection:** Count the exact number of vehicles in an uploaded road image using **YOLOv8n**.
+
+**Core Features:**
+- 🗺️ Bengaluru incident map (Leaflet + OpenStreetMap) with severity-colored markers &amp; incident reporting
+- 🧭 Journey Planner with Dijkstra (shortest) and A* (fastest) routing
+- 🚑 Ambulance Routing workspace ready for emergency jam-avoidance integration
+- 🚗 YOLOv8n vehicle detection &amp; exact count from uploaded images
+- 🔐 JWT-based authentication (`admin@smartmobility.io` / `admin123`)
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│   React Frontend │────▶│  FastAPI Backend │────▶│   PostgreSQL DB  │
-│  (Vite + TS)    │     │   (Port 8000)   │     │   (Port 5432)   │
-└─────────────────┘     └────────┬────────┘     └─────────────────┘
+┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
+│  React Frontend  │────▶│ FastAPI Backend  │────▶│  PostgreSQL DB   │
+│ (Vite + TS + OSM)│     │   (Port 8080)    │     │   (Port 5432)    │
+└──────────────────┘     └────────┬─────────┘     └──────────────────┘
                                   │
-                         ┌────────▼────────┐
-                         │   ML Engine     │
-                         │ (YOLOv8n Flask) │
-                         │   (Port 8001)   │
-                         └─────────────────┘
+                         ┌────────▼─────────┐
+                         │ YOLOv8 ML Engine │
+                         │ (Flask, Port 8001)│
+                         └──────────────────┘
 ```
 
 ---
@@ -62,46 +50,25 @@ Smart Mobility Framework is a full-stack web application that leverages AI and r
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | React 18 + Vite + TypeScript + TailwindCSS |
+| Frontend | React 18 + Vite + TypeScript + TailwindCSS + Leaflet (OSM) |
 | Backend | FastAPI (Python 3.11+) |
-| Database | PostgreSQL 16 |
-| ORM | SQLAlchemy 2.0 |
-| ML Engine | YOLOv8n (Ultralytics) + OpenCV |
-| Charts | Recharts |
-| Auth | JWT (python-jose) |
-| Containerization | Docker + Docker Compose |
+| Database | PostgreSQL 16 + SQLAlchemy 2.0 |
+| ML Engine | YOLOv8n (Ultralytics) + OpenCV + Flask |
+| Auth | JWT (`python-jose`) |
 
 ---
 
 ## 📁 Project Structure
 
 ```
-smart-mobility/
-├── web/                    # React Frontend
-│   ├── src/
-│   │   ├── components/    # Reusable UI components
-│   │   ├── pages/         # Route-level pages
-│   │   ├── contexts/      # React Contexts
-│   │   ├── services/      # API service layer
-│   │   ├── hooks/         # Custom hooks
-│   │   └── styles/        # Global CSS
-│   └── package.json
-├── backend/                # FastAPI Backend
-│   ├── app/
-│   ├── routes/            # API route handlers
-│   ├── models/            # SQLAlchemy ORM models
-│   ├── middleware/        # Auth & error middleware
-│   ├── config/            # Settings management
-│   └── requirements.txt
-├── ml-engine/              # YOLOv8 ML Service
-│   ├── detect.py          # Vehicle detection
-│   ├── predictor.py       # Congestion prediction
-│   └── api_server.py      # Flask microservice
-├── database/               # SQL files
-│   ├── schema.sql
-│   └── seed.sql
-├── docs/                   # Documentation
-├── docker/                 # Docker configs
+new_smart_mobility/
+├── web/                    # React Frontend (Dashboard, Journey Planner, Ambulance Routing, Vehicle Detection)
+├── backend/                # FastAPI Backend (auth, incidents, routes, graph, map, detection)
+├── ml-engine/              # YOLOv8n Flask Vehicle Detection Service
+├── database/               # PostgreSQL schema.sql & seed.sql
+├── docker/                 # Docker & Docker Compose configs
+├── start.bat               # Windows one-click launcher
+├── start.ps1               # PowerShell startup script
 └── .env.example
 ```
 
@@ -109,37 +76,25 @@ smart-mobility/
 
 ## 🚀 Quick Start
 
-### Prerequisites
-- Python 3.11+
-- Node.js 18+
-- PostgreSQL 16
-- Git
-
-### 1. Clone & Setup
-```bash
-git clone <your-repo-url>
-cd smart-mobility
-cp .env.example .env   # Edit with your values
+### One-Click Start (Windows)
+Double-click `start.bat` or run:
+```powershell
+.\start.ps1
 ```
 
-### 2. Database Setup
-```bash
-psql -U postgres -c "CREATE DATABASE smart_mobility;"
-psql -U postgres -d smart_mobility -f database/schema.sql
-psql -U postgres -d smart_mobility -f database/seed.sql
-```
+### Manual Start (3 Terminals)
 
-### 3. Backend
-```bash
+**1. Backend (FastAPI):**
+```powershell
 cd backend
 python -m venv venv
-venv\Scripts\activate          # Windows
+venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn app:app --reload --port 8000
+uvicorn app:app --reload --host 0.0.0.0 --port 8080
 ```
 
-### 4. ML Engine
-```bash
+**2. ML Engine (YOLOv8):**
+```powershell
 cd ml-engine
 python -m venv venv
 venv\Scripts\activate
@@ -147,51 +102,32 @@ pip install -r requirements.txt
 python api_server.py
 ```
 
-### 5. Frontend
-```bash
+**3. Frontend (React + Vite):**
+```powershell
 cd web
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173 — **default login: admin@smartmobility.io / admin123**
+Open http://localhost:5173 — **default login:** `admin@smartmobility.io` / `admin123`
 
 ---
 
-## 📡 API Documentation
+## 📡 API Endpoints
 
-Full API docs available at: http://localhost:8000/docs (Swagger UI)
+Full interactive docs at: http://localhost:8080/docs
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/auth/login` | JWT login |
 | POST | `/api/auth/register` | Register user |
-| GET | `/api/traffic` | Get traffic data |
-| GET | `/api/analytics` | Aggregated analytics |
-| GET | `/api/detection/latest` | Latest detection results |
-| POST | `/api/detection/process` | Process image |
-| GET | `/api/incidents` | List incidents |
-
----
-
-## 🔧 Environment Variables
-
-See `.env.example` for the full list of required environment variables.
-
----
-
-## 🐳 Docker Deployment
-
-```bash
-cd docker
-docker-compose up --build
-```
-
-Services:
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:8000
-- ML Engine: http://localhost:8001
-- Adminer (DB UI): http://localhost:8080
+| GET / POST | `/api/incidents` | List or report incidents |
+| GET | `/api/routes/nodes` | List Bengaluru graph nodes |
+| POST | `/api/routes/plan` | Compute Dijkstra / A* routes |
+| GET | `/api/routes/{route_id}/congestion` | Check active route congestion |
+| GET | `/api/detection/latest` | Latest vehicle detection logs |
+| POST | `/api/detection/process` | Count vehicles in uploaded image |
+| GET / WS | `/api/map/*` | Map markers &amp; live WebSocket updates |
 
 ---
 

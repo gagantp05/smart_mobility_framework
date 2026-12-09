@@ -1,19 +1,16 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Activity, Cpu, AlertTriangle,
-  BarChart3, ChevronLeft, ChevronRight, LogOut, Zap, Route, Map
+  LayoutDashboard, Cpu, Ambulance,
+  ChevronLeft, ChevronRight, LogOut, Zap, Route
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import clsx from 'clsx'
 
 const NAV_ITEMS = [
-  { to: '/dashboard',  icon: LayoutDashboard, label: 'Dashboard'        },
-  { to: '/traffic',    icon: Activity,         label: 'Traffic'          },
-  { to: '/detection',  icon: Cpu,              label: 'Detection'        },
-  { to: '/incidents',  icon: AlertTriangle,    label: 'Incidents'        },
-  { to: '/analytics',  icon: BarChart3,        label: 'Analytics'        },
-  { to: '/map',        icon: Map,              label: 'Live Map'         },
-  { to: '/journey',    icon: Route,            label: 'Journey Planner'  },
+  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard'         },
+  { to: '/journey',   icon: Route,           label: 'Journey Planner'   },
+  { to: '/ambulance', icon: Ambulance,       label: 'Ambulance Routing' },
+  { to: '/detection', icon: Cpu,             label: 'Vehicle Detection' },
 ]
 
 interface Props {

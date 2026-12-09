@@ -1,5 +1,5 @@
 import api from './api'
-import type { Incident, AnalyticsData } from '../types'
+import type { Incident } from '../types'
 
 export const incidentService = {
   async getIncidents(params?: { status?: string; severity?: string; limit?: number }) {
@@ -14,18 +14,6 @@ export const incidentService = {
 
   async updateIncident(id: number, data: Partial<Incident>) {
     const res = await api.put<Incident>(`/incidents/${id}`, data)
-    return res.data
-  },
-}
-
-export const analyticsService = {
-  async getAnalytics(params?: { period?: string; limit?: number }) {
-    const res = await api.get<AnalyticsData[]>('/analytics', { params })
-    return res.data
-  },
-
-  async getSummary() {
-    const res = await api.get('/analytics/summary')
     return res.data
   },
 }

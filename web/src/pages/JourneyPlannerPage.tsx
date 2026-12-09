@@ -2,7 +2,6 @@ import React, { useEffect, useState, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { MapContainer, TileLayer, Polyline, CircleMarker, useMap, Marker } from 'react-leaflet'
-import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Navigation, Star, Clock, AlertTriangle, Zap,
   TrendingUp, RefreshCw, Leaf, Activity, ActivitySquare, CheckCircle2,
@@ -231,25 +230,18 @@ export default function JourneyPlannerPage() {
           </div>
 
           {/* Route Options */}
-          <AnimatePresence mode="wait">
-            {routes.length > 0 && (
-              <motion.div 
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="space-y-3 flex-1 overflow-y-auto custom-scrollbar"
-              >
-                {routes.map((route, i) => (
-                  <motion.div 
-                    key={route.route_id}
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => setSelectedIdx(i)}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all relative overflow-hidden ${
-                      selectedIdx === i 
-                        ? 'bg-dark-800 border-primary-500 shadow-[0_0_15px_rgba(6,182,212,0.15)]' 
-                        : 'bg-dark-800/50 border-dark-600 hover:border-dark-400'
-                    }`}
-                  >
+          {routes.length > 0 && (
+            <div className="space-y-3 flex-1 overflow-y-auto custom-scrollbar">
+              {routes.map((route, i) => (
+                <div
+                  key={route.route_id}
+                  onClick={() => setSelectedIdx(i)}
+                  className={`p-4 rounded-xl border cursor-pointer transition-all relative overflow-hidden ${
+                    selectedIdx === i 
+                      ? 'bg-dark-800 border-primary-500 shadow-[0_0_15px_rgba(6,182,212,0.15)]' 
+                      : 'bg-dark-800/50 border-dark-600 hover:border-dark-400'
+                  }`}
+                >
                     {route.is_recommended && (
                       <div className="absolute top-0 right-0 bg-primary-500/20 text-primary-400 text-[10px] font-bold px-2 py-0.5 rounded-bl-lg flex items-center gap-1">
                         <Star className="w-3 h-3" /> Recommended
@@ -284,11 +276,10 @@ export default function JourneyPlannerPage() {
                         <span className="text-xs font-bold text-slate-300">{route.confidence}%</span>
                       </div>
                     </div>
-                  </motion.div>
+                  </div>
                 ))}
-              </motion.div>
-            )}
-          </AnimatePresence>
+            </div>
+          )}
         </div>
 
         {/* Map Area */}
@@ -386,10 +377,9 @@ export default function JourneyPlannerPage() {
                       <span className="font-bold text-white">{activeRoute.co2_grams} g</span>
                     </div>
                     <div className="w-full bg-dark-700 h-1.5 rounded-full overflow-hidden">
-                      <motion.div 
-                        initial={{ width: 0 }}
-                        animate={{ width: `${Math.min((activeRoute.co2_grams/5000)*100, 100)}%` }}
-                        className="bg-success h-full"
+                      <div
+                        style={{ width: `${Math.min((activeRoute.co2_grams/5000)*100, 100)}%` }}
+                        className="bg-success h-full transition-all duration-300"
                       />
                     </div>
                     

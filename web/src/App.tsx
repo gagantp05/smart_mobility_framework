@@ -9,12 +9,9 @@ import AuthLayout from './layouts/AuthLayout'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
 import DashboardPage from './pages/DashboardPage'
-import TrafficPage from './pages/TrafficPage'
 import DetectionPage from './pages/DetectionPage'
-import IncidentsPage from './pages/IncidentsPage'
-import AnalyticsPage from './pages/AnalyticsPage'
 import JourneyPlannerPage from './pages/JourneyPlannerPage'
-import LiveMapPage from './pages/LiveMapPage'
+import AmbulanceRoutingPage from './pages/AmbulanceRoutingPage'
 
 // Protected route wrapper
 function PrivateRoute({ children }: { children: React.ReactNode }) {
@@ -41,12 +38,9 @@ export default function App() {
       >
         <Route path="/"           element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard"  element={<DashboardPage />} />
-        <Route path="/traffic"    element={<TrafficPage />} />
-        <Route path="/detection"  element={<DetectionPage />} />
-        <Route path="/incidents"  element={<IncidentsPage />} />
-        <Route path="/analytics"  element={<AnalyticsPage />} />
-        <Route path="/map"        element={<LiveMapPage />} />
         <Route path="/journey"    element={<JourneyPlannerPage />} />
+        <Route path="/ambulance"  element={<AmbulanceRoutingPage />} />
+        <Route path="/detection"  element={<DetectionPage />} />
       </Route>
 
       {/* Fallback */}
