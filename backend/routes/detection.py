@@ -427,8 +427,11 @@ async def live_detection_ws(websocket: WebSocket, db: Session = Depends(get_db))
                         if resp.status_code == 200:
                             payload = resp.json()
                             await websocket.send_json({"type": "frame", **payload})
-                        elif resp.status_code == 422:
-                            await websocket.send_json({"type": "error", "detail": resp.json().get("error", "Bad frame")})
+                        else:
+                            err_msg = resp.json().get("error", resp.text) if resp.content else f"ML Engine error {resp.status_code}"
+                            await websocket.send_json({"type": "error", "detail": err_msg})
+                            stop_event.set()
+                            break
                 finally:
                     stop_event.set()
                     recv_task.cancel()
@@ -533,6 +536,11 @@ async def live_detection_ws(websocket: WebSocket, db: Session = Depends(get_db))
                                     "progress": progress,
                                     **payload,
                                 })
+                            else:
+                                err_msg = resp.json().get("error", resp.text) if resp.content else f"ML Engine error {resp.status_code}"
+                                await websocket.send_json({"type": "error", "detail": err_msg})
+                                stop_event.set()
+                                break
                         elif ended:
                             break
                         else:

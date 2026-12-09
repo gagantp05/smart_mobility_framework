@@ -47,8 +47,8 @@ class LiveTrackerSession:
         self.session_id = session_id
         self.device = detect_device()
         self.model_name = model_name or os.getenv("LIVE_YOLO_MODEL", "yolov8n.pt")
-        self.imgsz = imgsz if imgsz is not None else int(os.getenv("LIVE_IMGSZ", "640"))
-        self.conf = conf if conf is not None else float(os.getenv("LIVE_CONF", "0.35"))
+        self.imgsz = imgsz if imgsz is not None else int(os.getenv("LIVE_IMGSZ", "960"))
+        self.conf = conf if conf is not None else float(os.getenv("LIVE_CONF", "0.25"))
         self.iou = iou if iou is not None else float(os.getenv("LIVE_IOU", "0.5"))
         self.tracker = _normalize_tracker(tracker)
 
@@ -110,9 +110,13 @@ class LiveTrackerSession:
                     verbose=False,
                 )
                 detections: List[Dict[str, Any]] = []
+                raw_count = 0
+                filtered_count = 0
+                tracked_count = 0
                 for r in results:
                     if r.boxes is None:
                         continue
+                    raw_count += len(r.boxes)
                     ids = (
                         r.boxes.id.int().tolist()
                         if r.boxes.id is not None
@@ -122,6 +126,9 @@ class LiveTrackerSession:
                         cls_id = int(box.cls[0].item())
                         if cls_id not in COCO_VEHICLE_MAP:
                             continue
+                        filtered_count += 1
+                        if track_id is not None:
+                            tracked_count += 1
                         label = COCO_VEHICLE_MAP[cls_id]
                         x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
                         conf = round(float(box.conf[0].item()), 4)
@@ -145,7 +152,13 @@ class LiveTrackerSession:
                             self.track_last_center_y[track_id] = cy
 
                 self.last_detections = detections
-                self.last_inference_ms = int(round((time.perf_counter() - t0) * 1000))
+                self.last_inference_ms = max(1, int(round((time.perf_counter() - t0) * 1000)))
+                print(
+                    f"[LIVE frame={self.frame_index}] shape={frame.shape} "
+                    f"raw={raw_count} class_filtered={filtered_count} "
+                    f"with_track_id={tracked_count} inference_ms={self.last_inference_ms}",
+                    flush=True,
+                )
             else:
                 detections = self.last_detections
 
