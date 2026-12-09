@@ -161,7 +161,7 @@ export default function LiveDetectionPanel() {
           }
         } else if (data.type === 'frame') {
           setAnnotatedFrame(data.annotated_frame)
-          setMetrics(data.metrics)
+          setMetrics(data.metrics ?? data)
           if (typeof data.progress === 'number') {
             setProgress(data.progress)
           }
@@ -469,3 +469,4 @@ export default function LiveDetectionPanel() {
     </div>
   )
 }
+
