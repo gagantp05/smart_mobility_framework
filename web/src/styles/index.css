@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Base Reset ─────────────────────────────────── */
+@layer base {
+  * {
+    @apply box-border m-0 p-0;
+  }
+
+  html {
+    @apply scroll-smooth;
+  }
+
+  body {
+    @apply font-sans antialiased;
+    @apply bg-dark-900 text-slate-100;
+    @apply min-h-screen;
+  }
+
+  /* Custom scrollbar */
+  ::-webkit-scrollbar {
+    @apply w-1.5;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-dark-800;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-dark-400 rounded-full;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-primary-600;
+  }
+}
+
+/* ── Component Utilities ────────────────────────── */
+@layer components {
+  /* Glass card effect */
+  .glass-card {
+    @apply bg-dark-700/60 backdrop-blur-md;
+    @apply border border-dark-400/40;
+    @apply rounded-xl shadow-card;
+  }
+
+  /* Glow badge */
+  .status-badge {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5;
+    @apply rounded-full text-xs font-medium;
+  }
+
+  /* Input field */
+  .input-field {
+    @apply w-full bg-dark-600 border border-dark-400;
+    @apply rounded-lg px-4 py-2.5 text-sm text-slate-100;
+    @apply placeholder:text-slate-500;
+    @apply focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500/30;
+    @apply transition-colors duration-200;
+  }
+
+  /* Primary button */
+  .btn-primary {
+    @apply bg-primary-500 hover:bg-primary-400 active:bg-primary-600;
+    @apply text-white font-semibold text-sm;
+    @apply px-5 py-2.5 rounded-lg;
+    @apply transition-all duration-200;
+    @apply shadow-glow-cyan hover:shadow-lg;
+    @apply flex items-center justify-center gap-2;
+  }
+
+  /* Secondary button */
+  .btn-secondary {
+    @apply bg-dark-600 hover:bg-dark-500 border border-dark-400;
+    @apply text-slate-300 hover:text-white font-medium text-sm;
+    @apply px-5 py-2.5 rounded-lg;
+    @apply transition-all duration-200;
+    @apply flex items-center justify-center gap-2;
+  }
+
+  /* Sidebar nav link */
+  .nav-link {
+    @apply flex items-center gap-3 px-3 py-2.5 rounded-lg;
+    @apply text-slate-400 hover:text-white;
+    @apply hover:bg-dark-500/60;
+    @apply transition-all duration-200 text-sm font-medium;
+  }
+
+  .nav-link.active {
+    @apply text-primary-400 bg-primary-500/10;
+    @apply border-l-2 border-primary-500;
+  }
+
+  /* Table styles */
+  .data-table {
+    @apply w-full text-sm;
+  }
+  .data-table thead th {
+    @apply text-xs text-slate-500 font-medium uppercase tracking-wider;
+    @apply px-4 py-3 text-left border-b border-dark-400;
+  }
+  .data-table tbody td {
+    @apply px-4 py-3 border-b border-dark-600/50;
+  }
+  .data-table tbody tr {
+    @apply hover:bg-dark-600/30 transition-colors;
+  }
+}
+
+/* ── Animations ─────────────────────────────────── */
+@layer utilities {
+  .animate-fade-in {
+    animation: fadeIn 0.3s ease-in-out;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .animate-slide-in {
+    animation: slideIn 0.25s ease-out;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-12px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  /* Congestion level colors */
+  .level-low    { @apply text-success bg-success/10 border border-success/20; }
+  .level-medium { @apply text-warning bg-warning/10 border border-warning/20; }
+  .level-high   { @apply text-danger  bg-danger/10  border border-danger/20;  }
+
+  /* Dashboard Animations */
+  .animate-pulse-glow {
+    animation: pulseGlow 2s infinite ease-in-out;
+  }
+  @keyframes pulseGlow {
+    0%, 100% { opacity: 1; filter: brightness(1); }
+    50% { opacity: 0.7; filter: brightness(1.2); }
+  }
+
+  .animate-scroll-y {
+    animation: scrollY 10s linear infinite;
+  }
+  @keyframes scrollY {
+    0% { transform: translateY(0); }
+    100% { transform: translateY(-50%); }
+  }
+
+  /* Map Specific Animations */
+  .dark-osm-tiles {
+    filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+  }
+
+  .leaflet-marker-icon {
+    transition: transform 1s linear, filter 0.3s ease;
+  }
+  
+  .flowing-route {
+    stroke-dasharray: 12, 12;
+    animation: flowRoute 1s linear infinite;
+  }
+  @keyframes flowRoute {
+    from { stroke-dashoffset: 24; }
+    to { stroke-dashoffset: 0; }
+  }
+
+  .emergency-flash {
+    animation: emFlash 0.5s ease-in-out infinite alternate;
+  }
+  @keyframes emFlash {
+    from { filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.9)); transform: scale(1); }
+    to { filter: drop-shadow(0 0 15px rgba(59, 130, 246, 0.9)); transform: scale(1.1); }
+  }
+
+  .pulse-glow-marker {
+    animation: pGlow 1.5s infinite alternate;
+  }
+  @keyframes pGlow {
+    from { transform: scale(1); opacity: 0.8; }
+    to { transform: scale(1.2); opacity: 1; }
+  }
+}
