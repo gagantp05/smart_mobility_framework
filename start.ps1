@@ -1,4 +1,4 @@
-# Smart Mobility Framework — Windows PowerShell Startup Script
+﻿# Smart Mobility Framework — Windows PowerShell Startup Script
 # Run: .\start.ps1 (or double-click start.bat)
 
 Set-Location -Path $PSScriptRoot
@@ -37,9 +37,16 @@ Start-Process powershell -ArgumentList @(
     "-Command",
     "Write-Host 'ML Engine Starting...' -ForegroundColor Magenta; " +
     "cd ml-engine; " +
-    "if (-Not (Test-Path 'venv')) { python -m venv venv }; " +
-    ".\venv\Scripts\python.exe -m pip install -r requirements.txt -q; " +
-    ".\venv\Scripts\python.exe api_server.py"
+    "`$venvPy = '.\venv\Scripts\python.exe'; " +
+    "if ((Test-Path `$venvPy) -and (& `$venvPy -c 'import flask, ultralytics, cv2, pydantic' 2>`$null; `$LASTEXITCODE -eq 0)) { " +
+        "& `$venvPy api_server.py " +
+    "} elseif (python -c 'import flask, ultralytics, cv2, pydantic' 2>`$null; `$LASTEXITCODE -eq 0) { " +
+        "python api_server.py " +
+    "} else { " +
+        "if (-Not (Test-Path 'venv')) { python -m venv venv }; " +
+        "& `$venvPy -m pip install -r requirements.txt; " +
+        "& `$venvPy api_server.py " +
+    "}"
 )
 
 Start-Sleep -Seconds 3
