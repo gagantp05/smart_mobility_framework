@@ -34,19 +34,8 @@ Start-Sleep -Seconds 3
 # Start ML Engine
 Start-Process powershell -ArgumentList @(
     "-NoExit",
-    "-Command",
-    "Write-Host 'ML Engine Starting...' -ForegroundColor Magenta; " +
-    "cd ml-engine; " +
-    "`$venvPy = '.\venv\Scripts\python.exe'; " +
-    "if ((Test-Path `$venvPy) -and (& `$venvPy -c 'import flask, ultralytics, cv2, pydantic' 2>`$null; `$LASTEXITCODE -eq 0)) { " +
-        "& `$venvPy api_server.py " +
-    "} elseif (python -c 'import flask, ultralytics, cv2, pydantic' 2>`$null; `$LASTEXITCODE -eq 0) { " +
-        "python api_server.py " +
-    "} else { " +
-        "if (-Not (Test-Path 'venv')) { python -m venv venv }; " +
-        "& `$venvPy -m pip install -r requirements.txt; " +
-        "& `$venvPy api_server.py " +
-    "}"
+    "-ExecutionPolicy", "Bypass",
+    "-File", (Join-Path $PSScriptRoot "ml-engine\start_ml.ps1")
 )
 
 Start-Sleep -Seconds 3
