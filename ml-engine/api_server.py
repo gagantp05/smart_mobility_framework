@@ -1,15 +1,33 @@
 import os
+import sys
 from typing import Optional
 
-from flask import Flask, jsonify, request
-from werkzeug.utils import secure_filename
-
-from detect import VehicleDetector
-from schemas import DetectionResponse
+try:
+    from flask import Flask, jsonify, request
+    from werkzeug.utils import secure_filename
+    from detect import VehicleDetector
+    from schemas import DetectionResponse
+except ImportError as exc:
+    print(
+        f"[ML Engine Error] Missing dependency: {exc}. "
+        "Install dependencies with: pip install -r ml-engine/requirements.txt",
+        file=sys.stderr,
+        flush=True,
+    )
+    sys.exit(1)
 
 app = Flask(__name__)
 
-detector = VehicleDetector()
+try:
+    detector = VehicleDetector()
+except Exception as exc:
+    model_name = os.getenv("YOLO_MODEL", "yolov8m.pt")
+    print(
+        f"[ML Engine Error] Failed to load model weights '{model_name}': {exc}",
+        file=sys.stderr,
+        flush=True,
+    )
+    sys.exit(1)
 
 UPLOAD_FOLDER = "temp_uploads"
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -70,4 +88,5 @@ def detect_vehicles():
 if __name__ == "__main__":
     host = os.getenv("ML_SERVER_HOST", "0.0.0.0")
     port = int(os.getenv("ML_SERVER_PORT", "8001"))
+    print(f"Model loaded: {detector.model_name}, ready on port {port}", flush=True)
     app.run(host=host, port=port)

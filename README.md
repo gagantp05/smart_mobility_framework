@@ -74,13 +74,14 @@ new_smart_mobility/
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Running locally
 
-### One-Click Start (Windows)
-Double-click `start.bat` or run:
+### Single Dev Script (All Services Together)
+Double-click [`start.bat`](start.bat) (Windows) or run in PowerShell:
 ```powershell
 .\start.ps1
 ```
+This starts the FastAPI backend (`8080`), YOLOv8 ML service (`8001`), and React frontend (`5173`) together.
 
 ### Manual Start (3 Terminals)
 
@@ -96,11 +97,11 @@ uvicorn app:app --reload --host 0.0.0.0 --port 8080
 **2. ML Engine (YOLOv8):**
 ```powershell
 cd ml-engine
-python -m venv venv
-venv\Scripts\activate
 pip install -r requirements.txt
 python api_server.py
 ```
+Dependencies (`ml-engine/requirements.txt`): `flask`, `werkzeug`, `ultralytics`, `opencv-python-headless`, `numpy`, `pydantic`.
+On startup it logs: `Model loaded: <name>, ready on port 8001`.
 
 **3. Frontend (React + Vite):**
 ```powershell
