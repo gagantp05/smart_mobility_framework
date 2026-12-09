@@ -18,9 +18,11 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
     
     # ML Engine
-    ML_SERVER_HOST: str = os.getenv("ML_SERVER_HOST", "localhost")
+    ML_SERVER_HOST: str = os.getenv("ML_SERVER_HOST", "127.0.0.1")
     ML_SERVER_PORT: str = os.getenv("ML_SERVER_PORT", "8001")
-    ML_ENGINE_URL: str = f"http://{ML_SERVER_HOST}:{ML_SERVER_PORT}"
+    ML_CONNECT_HOST: str = "127.0.0.1" if ML_SERVER_HOST in ("0.0.0.0", "") else ML_SERVER_HOST
+    ML_ENGINE_URL: str = os.getenv("ML_ENGINE_URL", f"http://{ML_CONNECT_HOST}:{ML_SERVER_PORT}")
+    ML_REQUEST_TIMEOUT: float = float(os.getenv("ML_REQUEST_TIMEOUT", "120.0"))
     
     class Config:
         case_sensitive = True

@@ -126,8 +126,36 @@ Full interactive docs at: http://localhost:8080/docs
 | POST | `/api/routes/plan` | Compute Dijkstra / A* routes |
 | GET | `/api/routes/{route_id}/congestion` | Check active route congestion |
 | GET | `/api/detection/latest` | Latest vehicle detection logs |
-| POST | `/api/detection/process` | Count vehicles in uploaded image |
+| GET | `/api/detection/health` | Check ML Engine health &amp; loaded model |
+| POST | `/api/detection/process` | Count vehicles in uploaded image (`?high_accuracy=true\|false`) |
 | GET / WS | `/api/map/*` | Map markers &amp; live WebSocket updates |
+
+---
+
+## ⚙️ Vehicle Detection ML Configuration
+
+Environment variables for `ml-engine/` and `backend/`:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `YOLO_MODEL` | `yolov8m.pt` | YOLOv8 weights (`yolov8m.pt`, `yolov8l.pt`, `yolov8x.pt`) |
+| `YOLO_IMGSZ` | `1280` | Inference image size |
+| `YOLO_CONF` | `0.25` | Confidence threshold |
+| `YOLO_IOU` | `0.5` | NMS IoU threshold |
+| `YOLO_MAX_DET` | `300` | Maximum detections per image |
+| `YOLO_AGNOSTIC_NMS` | `false` | Class-agnostic NMS toggle |
+| `ML_ENGINE_URL` | `http://127.0.0.1:8001` | FastAPI -&gt; ML Engine URL |
+| `ML_REQUEST_TIMEOUT` | `120.0` | Backend timeout (seconds) for ML requests |
+
+Run standalone detection on a sample image:
+```bash
+python scripts/run_detection_sample.py backend/uploads/highway.jpeg
+```
+
+Run unit tests:
+```bash
+pytest tests/test_detection.py -v
+```
 
 ---
 

@@ -27,6 +27,31 @@ export interface DetectionLog {
   timestamp: string
 }
 
+export interface DetectionItem {
+  class: string
+  confidence: number
+  bbox: number[]
+}
+
+export interface DetectionResult {
+  id: number
+  image_path: string
+  timestamp: string
+  total_vehicles: number
+  class_counts: {
+    car: number
+    bike: number
+    bus: number
+    truck: number
+  }
+  avg_confidence: number
+  inference_time_ms: number
+  model_name: string
+  imgsz: number
+  annotated_image: string
+  detections: DetectionItem[]
+}
+
 export interface AuthResponse {
   access_token: string
   token_type: string

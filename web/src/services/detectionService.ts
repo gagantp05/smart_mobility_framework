@@ -1,5 +1,5 @@
 import api from './api'
-import type { DetectionLog } from '../types'
+import type { DetectionLog, DetectionResult } from '../types'
 
 export const detectionService = {
   /**
@@ -14,20 +14,23 @@ export const detectionService = {
    * Process an image file for vehicle detection
    * Sends multipart form data to the backend which relays to ML engine
    */
-  async processImage(file: File): Promise<DetectionLog> {
+  async processImage(file: File, highAccuracy?: boolean): Promise<DetectionResult> {
     const formData = new FormData()
     formData.append('file', file)
-    const res = await api.post<DetectionLog>('/detection/process', formData, {
+    const params = highAccuracy !== undefined ? { high_accuracy: highAccuracy } : undefined
+    const res = await api.post<DetectionResult>('/detection/process', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      params,
+      timeout: 120000,
     })
     return res.data
   },
 
   /**
-   * Get detection statistics summary
+   * Check ML Engine health status
    */
-  async getDetectionStats() {
-    const res = await api.get('/detection/stats')
+  async getHealth(): Promise<{ status: string; ml_engine?: Record<string, unknown> }> {
+    const res = await api.get('/detection/health')
     return res.data
   },
 }
