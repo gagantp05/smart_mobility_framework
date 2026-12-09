@@ -1,27 +1,12 @@
-Write-Host "ML Engine Starting..." -ForegroundColor Magenta
+$ErrorActionPreference = "Stop"
+
+Write-Host "Starting YOLOv8 ML Engine..." -ForegroundColor Cyan
+
 Set-Location -Path $PSScriptRoot
 
-$venvPy = Join-Path $PSScriptRoot "venv\Scripts\python.exe"
+python api_server.py
 
-$useVenv = $false
-if (Test-Path $venvPy) {
-    & $venvPy -c "import flask, ultralytics, cv2, pydantic" 2>$null
-    if ($LASTEXITCODE -eq 0) { $useVenv = $true }
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "ML Engine failed to start." -ForegroundColor Red
+    Read-Host "Press Enter to close"
 }
-
-if ($useVenv) {
-    & $venvPy api_server.py
-    exit $LASTEXITCODE
-}
-
-python -c "import flask, ultralytics, cv2, pydantic" 2>$null
-if ($LASTEXITCODE -eq 0) {
-    python api_server.py
-    exit $LASTEXITCODE
-}
-
-if (-Not (Test-Path (Join-Path $PSScriptRoot "venv"))) {
-    python -m venv venv
-}
-& $venvPy -m pip install -r requirements.txt
-& $venvPy api_server.py

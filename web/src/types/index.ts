@@ -52,6 +52,42 @@ export interface DetectionResult {
   detections: DetectionItem[]
 }
 
+export interface LiveClassCounts {
+  car: number
+  bike: number
+  bus: number
+  truck: number
+}
+
+export interface LiveMetrics {
+  current_in_frame: number
+  current_class_counts: LiveClassCounts
+  unique_total: number
+  unique_class_counts: LiveClassCounts
+  line_crossings: {
+    in: number
+    out: number
+    total: number
+  }
+  fps: number
+  inference_time_ms: number
+  device: string
+  model_name: string
+  tracker: string
+}
+
+export interface VideoSummary {
+  unique_total: number
+  class_counts: LiveClassCounts
+  line_crossings: {
+    in: number
+    out: number
+    total: number
+  }
+  duration: number
+  avg_fps: number
+}
+
 export interface AuthResponse {
   access_token: string
   token_type: string

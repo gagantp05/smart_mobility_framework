@@ -1,7 +1,8 @@
 import { useState, useRef } from 'react'
-import { Upload, Cpu, Image as ImageIcon, Loader2, AlertCircle } from 'lucide-react'
+import { Upload, Cpu, Image as ImageIcon, Loader2, AlertCircle, Radio } from 'lucide-react'
 import axios from 'axios'
 import { detectionService } from '../services/detectionService'
+import LiveDetectionPanel from '../components/LiveDetectionPanel'
 import type { DetectionResult } from '../types'
 import toast from 'react-hot-toast'
 
@@ -13,6 +14,7 @@ const CLASS_LABELS: Array<{ key: keyof DetectionResult['class_counts']; label: s
 ]
 
 export default function DetectionPage() {
+  const [mode, setMode] = useState<'image' | 'live'>('image')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
@@ -75,15 +77,46 @@ export default function DetectionPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">YOLOv8 Vehicle Detection</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Upload a traffic image to count exact vehicles with bounding-box verification.
+            {mode === 'image'
+              ? 'Upload a traffic image to count exact vehicles with bounding-box verification.'
+              : 'Real-time vehicle detection and multi-object tracking from webcam, video, or stream.'}
           </p>
+        </div>
+
+        {/* Mode Switch */}
+        <div className="inline-flex bg-dark-800 p-1 rounded-xl border border-dark-400/40 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setMode('image')}
+            className={`px-4 py-1.5 rounded-lg text-sm font-medium flex items-center gap-2 transition-colors ${
+              mode === 'image'
+                ? 'bg-primary-500/20 text-primary-300 border border-primary-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <ImageIcon className="w-4 h-4" /> Image
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('live')}
+            className={`px-4 py-1.5 rounded-lg text-sm font-medium flex items-center gap-2 transition-colors ${
+              mode === 'live'
+                ? 'bg-primary-500/20 text-primary-300 border border-primary-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Radio className="w-4 h-4" /> Live / Video
+          </button>
         </div>
       </div>
 
+      {mode === 'live' ? (
+        <LiveDetectionPanel />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Upload & Annotated Image Section */}
         <div className="glass-card p-6 flex flex-col items-center justify-center min-h-[420px] border-dashed border-2 hover:border-primary-500/50 transition-colors">
@@ -217,6 +250,7 @@ export default function DetectionPage() {
           )}
         </div>
       </div>
+      )}
     </div>
   )
 }
