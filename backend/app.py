@@ -8,6 +8,7 @@ from database.connection import engine, Base
 from routes import auth, detection, incidents
 from routes import map as map_routes
 from routes import routes as route_routes
+from routes import ambulance as ambulance_routes
 
 # Create tables if they don't exist
 Base.metadata.create_all(bind=engine)
@@ -37,6 +38,7 @@ app.include_router(detection.router, prefix=f"{settings.API_V1_STR}/detection", 
 app.include_router(incidents.router, prefix=f"{settings.API_V1_STR}/incidents", tags=["incidents"])
 app.include_router(map_routes.router, prefix=f"{settings.API_V1_STR}/map", tags=["map"])
 app.include_router(route_routes.router, prefix=f"{settings.API_V1_STR}/routes", tags=["routes"])
+app.include_router(ambulance_routes.router, prefix=f"{settings.API_V1_STR}/ambulance", tags=["ambulance"])
 
 @app.get("/")
 def root():

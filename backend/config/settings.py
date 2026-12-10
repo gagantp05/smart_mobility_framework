@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     ML_CONNECT_HOST: str = "127.0.0.1" if ML_SERVER_HOST in ("0.0.0.0", "") else ML_SERVER_HOST
     ML_ENGINE_URL: str = os.getenv("ML_ENGINE_URL", f"http://{ML_CONNECT_HOST}:{ML_SERVER_PORT}")
     ML_REQUEST_TIMEOUT: float = float(os.getenv("ML_REQUEST_TIMEOUT", "120.0"))
+
+    # Ambulance Routing
+    AMBULANCE_SPEED_BOOST: float = float(os.getenv("AMBULANCE_SPEED_BOOST", "1.3"))
+    AMBULANCE_REROUTE_THRESHOLD: float = float(os.getenv("AMBULANCE_REROUTE_THRESHOLD", "0.30"))
+    AMBULANCE_REROUTE_MARGIN_MIN: float = float(os.getenv("AMBULANCE_REROUTE_MARGIN_MIN", "0.5"))
+    AMBULANCE_SIM_SPEED_MULTIPLIER: float = float(os.getenv("AMBULANCE_SIM_SPEED_MULTIPLIER", "12.0"))
     
     class Config:
         case_sensitive = True
