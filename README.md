@@ -142,19 +142,26 @@ Full interactive docs at: http://localhost:8080/docs
 
 ## 🚑 Ambulance Routing &amp; Dynamic Rerouting
 
-Uses **A\*** over the shared Bengaluru city graph (`backend/routes/graph.py`) with travel-time edge weights (`length / effective_speed`), active DB incidents, and simulated jams:
+Uses **A\*** over the real OpenStreetMap drivable road network of Bengaluru (`backend/services/road_graph.py`, built with `osmnx` + `networkx` + `shapely` and cached to `backend/data/bengaluru_drive.pkl`) and 1,099 Bengaluru hospitals imported from Overpass API (`backend/data/bengaluru_hospitals.json`).
+
+**Rebuild / Refresh Data:**
+```powershell
+python scripts/fetch_hospitals.py
+```
 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `AMBULANCE_SPEED_BOOST` | `1.3` | Priority speed multiplier on non-blocked edges |
-| `AMBULANCE_REROUTE_THRESHOLD` | `0.30` | Trigger reroute check when edge travel time rises &ge; +30% or is blocked |
-| `AMBULANCE_REROUTE_MARGIN_MIN` | `0.5` | Minimum ETA improvement (minutes) required to switch routes |
+| `AMBULANCE_REROUTE_MARGIN` | `0.10` | Minimum 10% ETA improvement required to switch routes (unless blocked) |
 | `AMBULANCE_SIM_SPEED_MULTIPLIER` | `12.0` | Demo movement speed multiplier |
+| `JAM_MODERATE_FACTOR` | `0.5` | Speed multiplier for moderate jams |
+| `JAM_HEAVY_FACTOR` | `0.2` | Speed multiplier for heavy jams |
+| `JAM_DEFAULT_DURATION_S` | `300` | Default simulated jam expiry (seconds) |
 
 **Demo Steps:**
-1. Open **Ambulance Routing** in the sidebar, select Origin &amp; Destination, and click **Dispatch Ambulance**.
-2. Click **Simulate jam on route** (*Simulation*) to block the road segment ahead.
-3. Observe the automatic reroute toast, dimmed previous route, bright new route, and updated **Reroute Log**.
+1. Open **Ambulance Routing**, pick Origin (`My GPS`, a hospital, or `Set origin` on map) and Destination (hospital, `Nearest`, or `Set destination` on map).
+2. Click **Dispatch Ambulance** and watch the ambulance follow real Bengaluru roads.
+3. Click **Mark jam** on the map toolbar and click a road ahead on the active route to trigger an automatic reroute.
 4. Or run the CLI demo: `python scripts/demo_ambulance_reroute.py` and tests: `pytest tests/test_ambulance.py -v`.
 
 ---

@@ -54,3 +54,6 @@ logs/
 
 # ─── Docker ────────────────────────────────────────
 .docker/
+
+# ─── Cached OSM Road Graph (generated on first run) ───
+backend/data/bengaluru_drive.pkl

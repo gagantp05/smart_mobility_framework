@@ -1,5 +1,11 @@
 import api from './api'
-import type { AmbulanceNode, AmbulanceRoute, ActiveIncidentMarker, SimulatedJam } from '../types'
+import type {
+  ActiveIncidentMarker,
+  AmbulanceRoute,
+  GeoPoint,
+  Hospital,
+  SimulatedJam,
+} from '../types'
 
 export interface DispatchStartResponse {
   session_id: string
@@ -11,17 +17,26 @@ export interface DispatchStartResponse {
 }
 
 export const ambulanceService = {
-  async getNodes(): Promise<AmbulanceNode[]> {
-    const res = await api.get<AmbulanceNode[]>('/ambulance/nodes')
+  async searchHospitals(q: string = '', limit: number = 150): Promise<Hospital[]> {
+    const res = await api.get<Hospital[]>('/ambulance/hospitals', {
+      params: { q, limit },
+    })
     return res.data
   },
 
-  async computeRoute(origin: string, destination: string) {
+  async nearestHospitals(lat: number, lng: number, n: number = 5): Promise<Hospital[]> {
+    const res = await api.get<Hospital[]>('/ambulance/hospitals/nearest', {
+      params: { lat, lng, n },
+    })
+    return res.data
+  },
+
+  async computeRoute(origin: GeoPoint, destination: GeoPoint) {
     const res = await api.post('/ambulance/route', { origin, destination })
     return res.data
   },
 
-  async startSession(origin: string, destination: string): Promise<DispatchStartResponse> {
+  async startSession(origin: GeoPoint, destination: GeoPoint): Promise<DispatchStartResponse> {
     const res = await api.post<DispatchStartResponse>('/ambulance/session/start', {
       origin,
       destination,
@@ -34,18 +49,40 @@ export const ambulanceService = {
     return res.data
   },
 
-  async simulateJam(
-    edgeOrLocation: string,
-    severity: 'low' | 'medium' | 'high' | 'critical' = 'critical',
-    duration: number = 120,
-    alsoReportIncident: boolean = false
-  ): Promise<{ jam: SimulatedJam; is_simulation: boolean }> {
-    const res = await api.post('/ambulance/simulate/jam', {
-      edge_or_location: edgeOrLocation,
+  async createJam(
+    lat: number,
+    lng: number,
+    severity: 'moderate' | 'heavy' | 'blocked',
+    duration_s: number,
+    report_as_incident: boolean
+  ): Promise<{
+    jam: SimulatedJam
+    on_active_route: boolean
+    rerouted_sessions: Array<{ session_id: string; event: unknown }>
+    message: string
+  }> {
+    const res = await api.post('/ambulance/jams', {
+      lat,
+      lng,
       severity,
-      duration,
-      also_report_incident: alsoReportIncident,
+      duration_s,
+      report_as_incident,
     })
+    return res.data
+  },
+
+  async listJams(): Promise<SimulatedJam[]> {
+    const res = await api.get<SimulatedJam[]>('/ambulance/jams')
+    return res.data
+  },
+
+  async deleteJam(jamId: string) {
+    const res = await api.delete(`/ambulance/jams/${jamId}`)
+    return res.data
+  },
+
+  async clearAllJams() {
+    const res = await api.delete('/ambulance/jams')
     return res.data
   },
 

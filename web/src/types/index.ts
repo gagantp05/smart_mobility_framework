@@ -88,58 +88,59 @@ export interface VideoSummary {
   avg_fps: number
 }
 
-export interface AmbulanceNode {
+export interface GeoPoint {
+  lat: number
+  lng: number
+  name?: string
+}
+
+export interface Hospital {
   id: string
   name: string
   lat: number
   lng: number
+  address: string
+  distance_km?: number
+  eta_minutes?: number
 }
 
 export interface AmbulanceSegment {
-  from: string
-  to: string
-  from_coord: [number, number]
-  to_coord: [number, number]
-  distance: number
-  time: number
-  speed: number
-  congestion: string
-  reason?: string | null
+  from_node: number
+  to_node: number
+  key: number
+  road_name: string
+  length_m: number
+  time_s: number
+  speed_kmh: number
+  coords: [number, number][]
 }
 
 export interface AmbulanceRoute {
-  nodes: string[]
+  nodes: number[]
   segments: AmbulanceSegment[]
+  geometry: [number, number][]
   total_distance_km: number
   total_time_min: number
-  geojson: {
-    type: string
-    geometry: {
-      type: string
-      coordinates: number[][]
-    }
-    properties: Record<string, unknown>
-  }
 }
 
 export interface RerouteEvent {
   time: string
   reason: string
-  from_node: string
+  from_node: number
   old_eta_min: number
   new_eta_min: number
   time_saved_min: number
-  old_nodes: string[]
-  new_nodes: string[]
 }
 
 export interface SimulatedJam {
   id: string
-  edge_key: [string, string]
-  location: string
+  edge_uv: [number, number]
+  road_name: string
+  coords: [number, number][]
   lat: number
   lng: number
-  severity: string
+  severity: 'moderate' | 'heavy' | 'blocked'
+  duration_s: number
   is_simulation: boolean
 }
 
@@ -148,8 +149,8 @@ export interface ActiveIncidentMarker {
   type: string
   severity: string
   location: string
-  node?: string | null
-  status: string
+  lat: number
+  lng: number
   is_simulation: boolean
 }
 

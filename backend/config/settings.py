@@ -26,9 +26,11 @@ class Settings(BaseSettings):
 
     # Ambulance Routing
     AMBULANCE_SPEED_BOOST: float = float(os.getenv("AMBULANCE_SPEED_BOOST", "1.3"))
-    AMBULANCE_REROUTE_THRESHOLD: float = float(os.getenv("AMBULANCE_REROUTE_THRESHOLD", "0.30"))
-    AMBULANCE_REROUTE_MARGIN_MIN: float = float(os.getenv("AMBULANCE_REROUTE_MARGIN_MIN", "0.5"))
+    AMBULANCE_REROUTE_MARGIN: float = float(os.getenv("AMBULANCE_REROUTE_MARGIN", "0.10"))
     AMBULANCE_SIM_SPEED_MULTIPLIER: float = float(os.getenv("AMBULANCE_SIM_SPEED_MULTIPLIER", "12.0"))
+    JAM_MODERATE_FACTOR: float = float(os.getenv("JAM_MODERATE_FACTOR", "0.5"))
+    JAM_HEAVY_FACTOR: float = float(os.getenv("JAM_HEAVY_FACTOR", "0.2"))
+    JAM_DEFAULT_DURATION_S: int = int(os.getenv("JAM_DEFAULT_DURATION_S", "300"))
     
     class Config:
         case_sensitive = True

@@ -1,16 +1,15 @@
 """
-Ambulance Routing Service — Dynamic emergency vehicle routing & automatic rerouting
-built on top of the shared Bengaluru city graph (routes/graph.py) and live incidents.
+Ambulance Routing Service — Real Bengaluru OSM Road Network (OSMnx + NetworkX),
+Hospitals Search/Nearest, Dynamic Jam Injection, and Automatic Rerouting.
 """
 import asyncio
-import heapq
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -19,39 +18,63 @@ from config.settings import settings
 from database.connection import get_db
 from middleware.auth import get_current_user
 from models.all_models import Incident, User
-from routes.graph import EDGES, NODES, haversine
+from services.hospitals import hospital_service
+from services.road_graph import haversine_m, road_graph
 
 router = APIRouter()
 
 # ── Schemas ────────────────────────────────────────────────────────────────────
 
+class GeoPoint(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lng: float = Field(..., ge=-180.0, le=180.0)
+    name: Optional[str] = None
+
+
 class AmbulanceRouteRequest(BaseModel):
-    origin: str
-    destination: str
+    origin: GeoPoint
+    destination: GeoPoint
 
 
-class SimulateJamRequest(BaseModel):
-    edge_or_location: str
-    severity: str = Field(default="high", pattern="^(low|medium|high|critical)$")
-    duration: int = Field(default=120, ge=10, le=3600)
-    also_report_incident: bool = False
-    session_id: Optional[str] = None
+class CreateJamRequest(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lng: float = Field(..., ge=-180.0, le=180.0)
+    severity: str = Field(default="heavy", pattern="^(moderate|heavy|blocked)$")
+    duration_s: int = Field(default=settings.JAM_DEFAULT_DURATION_S, ge=10, le=3600)
+    report_as_incident: bool = False
 
 
-# ── Active simulated jams & dispatch sessions (in-memory) ─────────────────────
+# ── In-memory state (thread-safe) ──────────────────────────────────────────────
 
 _state_lock = threading.RLock()
-# Each jam: {id, edge_key: (u, v), location, severity, expires_at, is_simulation: True}
 _simulated_jams: Dict[str, Dict[str, Any]] = {}
 _dispatch_sessions: Dict[str, Dict[str, Any]] = {}
+
+KNOWN_JUNCTION_COORDS: Dict[str, Tuple[float, float]] = {
+    "silk board":      (12.9172, 77.6228),
+    "hebbal":          (13.0358, 77.5970),
+    "mg road":         (12.9756, 77.6097),
+    "electronic city": (12.8399, 77.6770),
+    "whitefield":      (12.9698, 77.7499),
+    "kr puram":        (13.0050, 77.6960),
+    "marathahalli":    (12.9591, 77.6974),
+    "koramangala":     (12.9352, 77.6245),
+    "indiranagar":     (12.9784, 77.6408),
+    "jayanagar":       (12.9250, 77.5938),
+    "yelahanka":       (13.1007, 77.5963),
+    "kengeri":         (12.9077, 77.4820),
+}
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _edge_key(u: str, v: str) -> Tuple[str, str]:
-    return (u, v) if u <= v else (v, u)
+def _jam_factors() -> Dict[str, float]:
+    return {
+        "moderate": settings.JAM_MODERATE_FACTOR,
+        "heavy": settings.JAM_HEAVY_FACTOR,
+    }
 
 
 def _prune_expired_jams() -> None:
@@ -61,78 +84,29 @@ def _prune_expired_jams() -> None:
         _simulated_jams.pop(jid, None)
 
 
-def _resolve_location_to_node(location: str) -> Optional[str]:
-    """Map an incident/jam location string to the nearest or matching graph node."""
-    cleaned = (location or "").strip().lower()
-    if not cleaned:
-        return None
-    for node_name in NODES:
-        if node_name.lower() == cleaned or node_name.lower() in cleaned or cleaned in node_name.lower():
-            return node_name
-    return None
-
-
-def _resolve_edge_or_location(target: str) -> Tuple[Optional[Tuple[str, str]], str]:
+def _collect_jam_penalties(db: Optional[Session]) -> Tuple[Dict[Tuple[int, int], str], List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
-    Resolve either 'NodeA -> NodeB' / 'NodeA-NodeB' or a single node/location name
-    into an undirected edge key (u, v) and display label.
+    Build edge penalty map {(u, v): severity} from active simulated jams
+    and active DB incidents (mapped to nearest road edge).
     """
-    raw = (target or "").strip()
-    if not raw:
-        return None, ""
+    sev_rank = {"low": 1, "moderate": 2, "medium": 2, "high": 3, "heavy": 3, "critical": 4, "blocked": 4}
+    penalties: Dict[Tuple[int, int], str] = {}
 
-    for sep in ("->", "—", "-", "|"):
-        if sep in raw:
-            parts = [p.strip() for p in raw.split(sep, 1)]
-            n1 = _resolve_location_to_node(parts[0])
-            n2 = _resolve_location_to_node(parts[1])
-            if n1 and n2 and n1 != n2:
-                for u, v, _ in EDGES:
-                    if _edge_key(u, v) == _edge_key(n1, n2):
-                        return _edge_key(u, v), f"{n1} - {n2}"
+    def _apply(u: int, v: int, sev: str) -> None:
+        for pair in ((u, v), (v, u)):
+            cur = penalties.get(pair)
+            if cur is None or sev_rank.get(sev.lower(), 0) > sev_rank.get(cur.lower(), 0):
+                penalties[pair] = sev.lower()
 
-    node = _resolve_location_to_node(raw)
-    if node:
-        # Pick the first connected edge to this node
-        for u, v, _ in EDGES:
-            if u == node or v == node:
-                return _edge_key(u, v), f"{u} - {v}"
-    return None, raw
+    with _state_lock:
+        _prune_expired_jams()
+        active_jams = [dict(j) for j in _simulated_jams.values()]
 
-
-def _severity_speed_factor(severity: str, is_emergency: bool) -> float:
-    """
-    Return effective speed multiplier for an edge affected by an incident/jam.
-    0.0 means the edge is blocked.
-    """
-    sev = (severity or "medium").lower()
-    if sev == "critical":
-        return 0.0  # Blocked for all vehicles
-    if sev == "high":
-        # Normal cars avoid/crawl; ambulances can pass slowly unless blocked
-        return 0.25 if is_emergency else 0.0
-    if sev == "medium":
-        return 0.55 if is_emergency else 0.40
-    return 0.80 if is_emergency else 0.70
-
-
-def build_routing_graph(
-    db: Optional[Session],
-    is_emergency: bool = True,
-    extra_blocked_edges: Optional[set] = None,
-) -> Tuple[Dict[str, Dict[str, Dict[str, Any]]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """
-    Build deterministic weighted graph from routes/graph.py NODES + EDGES,
-    applying active DB incidents and active simulated jams.
-    Returns (graph, active_incidents_list, active_jams_list).
-    """
-    if not NODES or not EDGES:
-        raise HTTPException(status_code=503, detail="City road graph is unavailable.")
+    for j in active_jams:
+        u, v = j["edge_uv"]
+        _apply(u, v, j["severity"])
 
     active_incidents: List[Dict[str, Any]] = []
-    node_incident_severity: Dict[str, Tuple[str, int]] = {}
-    sev_rank = {"low": 1, "medium": 2, "high": 3, "critical": 4}
-
     if db is not None:
         rows = (
             db.query(Incident)
@@ -141,221 +115,206 @@ def build_routing_graph(
             .all()
         )
         for inc in rows:
-            matched_node = _resolve_location_to_node(inc.location)
-            active_incidents.append({
-                "id": inc.id,
-                "type": inc.type,
-                "severity": inc.severity,
-                "location": inc.location,
-                "node": matched_node,
-                "status": inc.status,
-                "is_simulation": False,
-            })
-            if matched_node:
-                cur = node_incident_severity.get(matched_node)
-                if cur is None or sev_rank.get(inc.severity, 0) > sev_rank.get(cur[0], 0):
-                    node_incident_severity[matched_node] = (inc.severity, inc.id)
+            loc_low = (inc.location or "").strip().lower()
+            matched_coords: Optional[Tuple[float, float]] = None
+            for k, coords in KNOWN_JUNCTION_COORDS.items():
+                if k in loc_low or loc_low in k:
+                    matched_coords = coords
+                    break
+            if matched_coords is not None:
+                try:
+                    (u, v, _), _, _ = road_graph.find_nearest_edge(matched_coords[0], matched_coords[1], max_distance_m=1000.0)
+                    # Map DB incident severity onto jam scale (critical -> blocked, high -> heavy, medium -> moderate)
+                    mapped_sev = (
+                        "blocked" if inc.severity == "critical"
+                        else "heavy" if inc.severity == "high"
+                        else "moderate" if inc.severity == "medium"
+                        else "moderate"
+                    )
+                    _apply(u, v, mapped_sev)
+                    active_incidents.append({
+                        "id": inc.id,
+                        "type": inc.type,
+                        "severity": inc.severity,
+                        "location": inc.location,
+                        "lat": matched_coords[0],
+                        "lng": matched_coords[1],
+                        "is_simulation": False,
+                    })
+                except ValueError:
+                    pass
 
-    with _state_lock:
-        _prune_expired_jams()
-        active_jams = [dict(j) for j in _simulated_jams.values()]
-
-    jam_by_edge: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    for j in active_jams:
-        ek = tuple(j["edge_key"])
-        cur = jam_by_edge.get(ek)
-        if cur is None or sev_rank.get(j["severity"], 0) > sev_rank.get(cur["severity"], 0):
-            jam_by_edge[ek] = j
-
-    boost = settings.AMBULANCE_SPEED_BOOST if is_emergency else 1.0
-    extra_blocked = extra_blocked_edges or set()
-    graph: Dict[str, Dict[str, Dict[str, Any]]] = {n: {} for n in NODES}
-
-    for u, v, data in EDGES:
-        ek = _edge_key(u, v)
-        base_speed = float(data["base_speed"])
-        distance = float(data["distance"])
-
-        # Base travel time in normal conditions
-        effective_speed = base_speed * boost
-        reason = None
-        blocked = ek in extra_blocked
-        congestion_label = "low"
-
-        # Apply incident penalty if either endpoint has an active incident
-        for endpoint in (u, v):
-            if endpoint in node_incident_severity:
-                sev, inc_id = node_incident_severity[endpoint]
-                factor = _severity_speed_factor(sev, is_emergency)
-                if factor <= 0.0:
-                    blocked = True
-                else:
-                    effective_speed = min(effective_speed, base_speed * factor * boost)
-                congestion_label = "heavy" if sev in ("high", "critical") else "moderate"
-                reason = f"Incident #{inc_id} ({sev}) at {endpoint}"
-
-        # Apply simulated jam penalty if edge is jammed
-        if ek in jam_by_edge:
-            jam = jam_by_edge[ek]
-            factor = _severity_speed_factor(jam["severity"], is_emergency)
-            if factor <= 0.0:
-                blocked = True
-            else:
-                effective_speed = min(effective_speed, base_speed * factor * boost)
-            congestion_label = "heavy" if jam["severity"] in ("high", "critical") else "moderate"
-            reason = f"Simulated jam ({jam['severity']}) on {jam['location']}"
-
-        if blocked or effective_speed <= 0.0:
-            # Edge is blocked — omit from traversable adjacency or mark blocked
-            continue
-
-        time_min = (distance / effective_speed) * 60.0
-        edge_info = {
-            "distance": distance,
-            "speed": round(effective_speed, 1),
-            "time": time_min,
-            "congestion": congestion_label,
-            "reason": reason,
-        }
-        graph[u][v] = edge_info
-        graph[v][u] = edge_info
-
-    return graph, active_incidents, active_jams
+    return penalties, active_incidents, active_jams
 
 
-def find_fastest_route_astar(start: str, goal: str, graph: Dict[str, Dict[str, Dict[str, Any]]], max_speed: float = 120.0) -> Optional[Dict[str, Any]]:
-    """Compute fastest route using A* over the weighted graph."""
-    if start not in NODES or goal not in NODES:
+def _evaluate_remaining_eta(
+    remaining_segments: List[Dict[str, Any]],
+    is_emergency: bool,
+    penalties: Dict[Tuple[int, int], str],
+) -> Tuple[Optional[float], Optional[str]]:
+    """
+    Re-evaluate remaining segments under current penalties.
+    Returns (remaining_eta_min, reason_if_affected). remaining_eta_min is None if blocked.
+    """
+    if not remaining_segments:
+        return 0.0, None
+
+    g = road_graph.ensure_loaded()
+    factors = _jam_factors()
+    total_s = 0.0
+    reason: Optional[str] = None
+
+    for seg in remaining_segments:
+        u, v, k = seg["from_node"], seg["to_node"], seg["key"]
+        data = g[u][v][k]
+        t_s = road_graph.edge_travel_time_s(
+            data, u, v, is_emergency, settings.AMBULANCE_SPEED_BOOST, penalties, factors
+        )
+        if t_s is None:
+            return None, f"Road blocked on {seg['road_name']}"
+        if t_s > seg["time_s"] * 1.15 and reason is None:
+            reason = f"Jam on {seg['road_name']}"
+        total_s += t_s
+
+    return round(total_s / 60.0, 2), reason
+
+
+def check_and_reroute_session(
+    session: Dict[str, Any],
+    db: Optional[Session],
+    trigger_reason_hint: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Check if any edge AHEAD on the remaining route is affected by a jam/incident.
+    If so, recompute from the ambulance's CURRENT node to destination and switch
+    if the old route is blocked OR new ETA improves by >= AMBULANCE_REROUTE_MARGIN (10%).
+    """
+    if session["status"] in ("Arrived", "Stopped"):
         return None
-    if start == goal:
-        return {
-            "nodes": [start],
-            "segments": [],
-            "total_distance_km": 0.0,
-            "total_time_min": 0.0,
-            "geojson": {
-                "type": "Feature",
-                "geometry": {"type": "LineString", "coordinates": [[NODES[start]["lng"], NODES[start]["lat"]]]},
-                "properties": {},
-            },
-        }
 
-    def heuristic(a: str, b: str) -> float:
-        dist = haversine(NODES[a]["lat"], NODES[a]["lng"], NODES[b]["lat"], NODES[b]["lng"])
-        return (dist / max_speed) * 60.0
+    segments = session["route"]["segments"]
+    seg_idx = session["segment_index"]
+    if seg_idx >= len(segments):
+        return None
 
-    queue: List[Tuple[float, str]] = [(0.0, start)]
-    came_from: Dict[str, str] = {}
-    cost_so_far: Dict[str, float] = {start: 0.0}
+    remaining_segments = segments[seg_idx:]
+    penalties, active_incidents, active_jams = _collect_jam_penalties(db)
+    session["active_incidents"] = active_incidents
+    session["active_jams"] = active_jams
 
-    while queue:
-        _, current = heapq.heappop(queue)
-        if current == goal:
+    # Check if any edge AHEAD on remaining_segments is affected by a penalty
+    affected_ahead = False
+    for seg in remaining_segments:
+        u, v = seg["from_node"], seg["to_node"]
+        if (u, v) in penalties or (v, u) in penalties:
+            affected_ahead = True
             break
-        for nxt, edge_data in graph.get(current, {}).items():
-            new_cost = cost_so_far[current] + edge_data["time"]
-            if nxt not in cost_so_far or new_cost < cost_so_far[nxt]:
-                cost_so_far[nxt] = new_cost
-                heapq.heappush(queue, (new_cost + heuristic(nxt, goal), nxt))
-                came_from[nxt] = current
 
-    if goal not in came_from:
+    if not affected_ahead:
         return None
 
-    path_nodes = [goal]
-    cur = goal
-    while cur in came_from:
-        cur = came_from[cur]
-        path_nodes.insert(0, cur)
+    cur_rem_eta, eval_reason = _evaluate_remaining_eta(remaining_segments, True, penalties)
 
-    total_dist = 0.0
-    total_time = 0.0
-    segments = []
-    coords_geojson = []
+    # Recompute from ambulance's current node (next node if >50% through current segment, else from_node)
+    cur_seg = segments[seg_idx]
+    current_node = cur_seg["to_node"] if session["segment_progress"] > 0.5 else cur_seg["from_node"]
+    dest_node = session["dest_node"]
 
-    for idx, node in enumerate(path_nodes):
-        coords_geojson.append([NODES[node]["lng"], NODES[node]["lat"]])
-        if idx < len(path_nodes) - 1:
-            u, v = node, path_nodes[idx + 1]
-            edge = graph[u][v]
-            total_dist += edge["distance"]
-            total_time += edge["time"]
-            segments.append({
-                "from": u,
-                "to": v,
-                "from_coord": [NODES[u]["lat"], NODES[u]["lng"]],
-                "to_coord": [NODES[v]["lat"], NODES[v]["lng"]],
-                "distance": edge["distance"],
-                "time": round(edge["time"], 2),
-                "speed": edge["speed"],
-                "congestion": edge["congestion"],
-                "reason": edge.get("reason"),
-            })
+    new_route = road_graph.find_astar_route(
+        current_node,
+        dest_node,
+        is_emergency=True,
+        speed_boost=settings.AMBULANCE_SPEED_BOOST,
+        jam_penalties=penalties,
+        jam_factors=_jam_factors(),
+    )
+    if new_route is None:
+        # No alternative route exists; keep best available
+        return None
 
-    return {
-        "nodes": path_nodes,
-        "segments": segments,
-        "total_distance_km": round(total_dist, 2),
-        "total_time_min": round(total_time, 2),
-        "geojson": {
-            "type": "Feature",
-            "geometry": {"type": "LineString", "coordinates": coords_geojson},
-            "properties": {"distance_km": round(total_dist, 2), "eta_minutes": round(total_time, 2)},
-        },
+    new_eta = new_route["total_time_min"]
+    margin_ratio = settings.AMBULANCE_REROUTE_MARGIN
+
+    should_switch = False
+    if cur_rem_eta is None:
+        should_switch = True
+    elif cur_rem_eta > 0 and (cur_rem_eta - new_eta) / cur_rem_eta >= margin_ratio:
+        should_switch = True
+
+    if not should_switch:
+        return None
+
+    # Ensure path actually changed if old path wasn't blocked
+    old_nodes = [s["from_node"] for s in remaining_segments] + [remaining_segments[-1]["to_node"]]
+    if cur_rem_eta is not None and new_route["nodes"] == old_nodes:
+        return None
+
+    old_eta = cur_rem_eta if cur_rem_eta is not None else session["eta_minutes"]
+    time_saved = round(max(0.0, old_eta - new_eta), 2)
+
+    reroute_event = {
+        "time": _now_iso(),
+        "reason": trigger_reason_hint or eval_reason or "Traffic jam ahead on active route",
+        "from_node": current_node,
+        "old_eta_min": old_eta,
+        "new_eta_min": new_eta,
+        "time_saved_min": time_saved,
     }
 
-
-def _evaluate_remaining_route_time(
-    remaining_nodes: List[str],
-    graph: Dict[str, Dict[str, Dict[str, Any]]],
-    baseline_segment_times: Dict[Tuple[str, str], float],
-) -> Tuple[Optional[float], Optional[str], bool]:
-    """
-    Check remaining segments against the current graph.
-    Returns (current_remaining_eta_min, trigger_reason, should_check_reroute).
-    """
-    if len(remaining_nodes) < 2:
-        return 0.0, None, False
-
-    total_time = 0.0
-    trigger_reason: Optional[str] = None
-    needs_reroute = False
-
-    for i in range(len(remaining_nodes) - 1):
-        u, v = remaining_nodes[i], remaining_nodes[i + 1]
-        edge = graph.get(u, {}).get(v)
-        if edge is None:
-            return None, f"Road blocked between {u} and {v}", True
-
-        total_time += edge["time"]
-        base_t = baseline_segment_times.get(_edge_key(u, v), edge["time"])
-        if base_t > 0 and (edge["time"] - base_t) / base_t >= settings.AMBULANCE_REROUTE_THRESHOLD:
-            needs_reroute = True
-            trigger_reason = edge.get("reason") or f"Congestion spike on {u} -> {v} (+{int(((edge['time'] - base_t) / base_t) * 100)}%)"
-
-    return round(total_time, 2), trigger_reason, needs_reroute
+    session["previous_routes"].append(session["route"])
+    session["route"] = new_route
+    session["segment_index"] = 0
+    session["coord_index"] = 0
+    session["segment_progress"] = 0.0
+    lat, lng = road_graph.get_node_coords(current_node)
+    session["current_position"] = [lat, lng]
+    session["current_node"] = current_node
+    session["eta_minutes"] = new_eta
+    session["remaining_distance_km"] = new_route["total_distance_km"]
+    session["reroute_history"].append(reroute_event)
+    return reroute_event
 
 
-def _validate_origin_destination(origin: str, destination: str) -> Tuple[str, str]:
-    src = (origin or "").strip()
-    dst = (destination or "").strip()
-    if src not in NODES:
-        raise HTTPException(status_code=422, detail=f"Unknown origin node: '{src}'")
-    if dst not in NODES:
-        raise HTTPException(status_code=422, detail=f"Unknown destination node: '{dst}'")
-    if src == dst:
-        raise HTTPException(status_code=422, detail="Origin and destination must be different.")
-    return src, dst
+def _snap_or_422(pt: GeoPoint, label: str) -> int:
+    try:
+        node_id, _ = road_graph.snap_to_node(pt.lat, pt.lng, max_distance_m=1000.0)
+        return node_id
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{label}: {exc}")
 
 
-# ── REST Endpoints ─────────────────────────────────────────────────────────────
+# ── Hospital Endpoints ─────────────────────────────────────────────────────────
 
-@router.get("/nodes")
-def get_ambulance_nodes(current_user=Depends(get_current_user)):
-    if not NODES:
-        raise HTTPException(status_code=503, detail="City road graph nodes unavailable.")
-    return [{"id": name, "name": name, "lat": data["lat"], "lng": data["lng"]} for name, data in NODES.items()]
+@router.get("/hospitals")
+def search_hospitals(
+    q: str = Query(default=""),
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user=Depends(get_current_user),
+):
+    try:
+        return hospital_service.search(q=q, limit=limit)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
+
+@router.get("/hospitals/nearest")
+def nearest_hospitals(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lng: float = Query(..., ge=-180.0, le=180.0),
+    n: int = Query(default=5, ge=1, le=20),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    try:
+        penalties, _, _ = _collect_jam_penalties(db)
+        return hospital_service.nearest(lat=lat, lng=lng, n=n, jam_penalties=penalties)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+# ── Routing & Dispatch Endpoints ───────────────────────────────────────────────
 
 @router.post("/route")
 def compute_ambulance_route(
@@ -363,28 +322,43 @@ def compute_ambulance_route(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    src, dst = _validate_origin_destination(req.origin, req.destination)
+    orig_node = _snap_or_422(req.origin, "Origin")
+    dest_node = _snap_or_422(req.destination, "Destination")
+    if orig_node == dest_node:
+        raise HTTPException(status_code=422, detail="Origin and destination snap to the same road intersection.")
 
-    emg_graph, active_incidents, active_jams = build_routing_graph(db, is_emergency=True)
-    car_graph, _, _ = build_routing_graph(db, is_emergency=False)
+    penalties, active_incidents, active_jams = _collect_jam_penalties(db)
+    factors = _jam_factors()
 
-    emg_route = find_fastest_route_astar(src, dst, emg_graph, max_speed=120.0)
-    if not emg_route:
-        raise HTTPException(status_code=404, detail="No passable emergency route found (all paths blocked).")
+    emg_route = road_graph.find_astar_route(
+        orig_node,
+        dest_node,
+        is_emergency=True,
+        speed_boost=settings.AMBULANCE_SPEED_BOOST,
+        jam_penalties=penalties,
+        jam_factors=factors,
+    )
+    if emg_route is None:
+        raise HTTPException(status_code=404, detail="No drivable emergency route found between these points.")
 
-    car_route = find_fastest_route_astar(src, dst, car_graph, max_speed=100.0)
+    car_route = road_graph.find_astar_route(
+        orig_node,
+        dest_node,
+        is_emergency=False,
+        speed_boost=1.0,
+        jam_penalties=penalties,
+        jam_factors=factors,
+    )
 
     return {
-        "origin": src,
-        "destination": dst,
-        "algorithm": "A* (Emergency Priority)",
-        "speed_boost": settings.AMBULANCE_SPEED_BOOST,
+        "origin": req.origin.model_dump(),
+        "destination": req.destination.model_dump(),
         "eta_minutes": emg_route["total_time_min"],
         "distance_km": emg_route["total_distance_km"],
         "normal_car_eta_minutes": car_route["total_time_min"] if car_route else None,
         "route": emg_route,
         "active_incidents": active_incidents,
-        "active_simulated_jams": active_jams,
+        "active_jams": active_jams,
         "is_simulation": False,
     }
 
@@ -395,42 +369,63 @@ def start_dispatch_session(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    src, dst = _validate_origin_destination(req.origin, req.destination)
+    orig_node = _snap_or_422(req.origin, "Origin")
+    dest_node = _snap_or_422(req.destination, "Destination")
+    if orig_node == dest_node:
+        raise HTTPException(status_code=422, detail="Origin and destination must be different.")
 
-    emg_graph, active_incidents, active_jams = build_routing_graph(db, is_emergency=True)
-    car_graph, _, _ = build_routing_graph(db, is_emergency=False)
+    # Reset any previous active sessions cleanly so starting a new dispatch starts fresh
+    with _state_lock:
+        for old in _dispatch_sessions.values():
+            if old["status"] in ("En route", "Rerouting"):
+                old["status"] = "Stopped"
 
-    emg_route = find_fastest_route_astar(src, dst, emg_graph, max_speed=120.0)
-    if not emg_route:
-        raise HTTPException(status_code=404, detail="No passable emergency route found.")
+    penalties, active_incidents, active_jams = _collect_jam_penalties(db)
+    factors = _jam_factors()
 
-    car_route = find_fastest_route_astar(src, dst, car_graph, max_speed=100.0)
+    emg_route = road_graph.find_astar_route(
+        orig_node,
+        dest_node,
+        is_emergency=True,
+        speed_boost=settings.AMBULANCE_SPEED_BOOST,
+        jam_penalties=penalties,
+        jam_factors=factors,
+    )
+    if emg_route is None or not emg_route["segments"]:
+        raise HTTPException(status_code=404, detail="No drivable emergency route found.")
+
+    car_route = road_graph.find_astar_route(
+        orig_node,
+        dest_node,
+        is_emergency=False,
+        speed_boost=1.0,
+        jam_penalties=penalties,
+        jam_factors=factors,
+    )
 
     session_id = uuid.uuid4().hex
-    baseline_times = {
-        _edge_key(seg["from"], seg["to"]): seg["time"]
-        for seg in emg_route["segments"]
-    }
+    start_lat, start_lng = road_graph.get_node_coords(orig_node)
 
     session = {
         "session_id": session_id,
-        "origin": src,
-        "destination": dst,
+        "origin": req.origin.model_dump(),
+        "destination": req.destination.model_dump(),
+        "orig_node": orig_node,
+        "dest_node": dest_node,
         "status": "En route",
-        "current_position": [NODES[src]["lat"], NODES[src]["lng"]],
-        "current_node": src,
+        "current_position": [start_lat, start_lng],
+        "current_node": orig_node,
         "segment_index": 0,
         "segment_progress": 0.0,
         "route": emg_route,
         "previous_routes": [],
-        "baseline_segment_times": baseline_times,
         "eta_minutes": emg_route["total_time_min"],
         "remaining_distance_km": emg_route["total_distance_km"],
-        "current_speed_kmh": emg_route["segments"][0]["speed"] if emg_route["segments"] else 0.0,
+        "current_speed_kmh": emg_route["segments"][0]["speed_kmh"],
         "normal_car_eta_minutes": car_route["total_time_min"] if car_route else None,
         "reroute_history": [],
         "active_incidents": active_incidents,
-        "active_simulated_jams": active_jams,
+        "active_jams": active_jams,
         "is_simulation": True,
         "speed_multiplier": settings.AMBULANCE_SIM_SPEED_MULTIPLIER,
         "created_at": _now_iso(),
@@ -452,23 +447,22 @@ def start_dispatch_session(
 @router.get("/session/{session_id}")
 def get_dispatch_session(session_id: str, current_user=Depends(get_current_user)):
     with _state_lock:
-        session = _dispatch_sessions.get(session_id)
-        if not session:
+        s = _dispatch_sessions.get(session_id)
+        if not s:
             raise HTTPException(status_code=404, detail="Dispatch session not found.")
         return {
-            "session_id": session["session_id"],
-            "origin": session["origin"],
-            "destination": session["destination"],
-            "status": session["status"],
-            "current_position": session["current_position"],
-            "current_node": session["current_node"],
-            "remaining_route": session["route"],
-            "previous_routes": session["previous_routes"],
-            "eta_minutes": session["eta_minutes"],
-            "remaining_distance_km": session["remaining_distance_km"],
-            "current_speed_kmh": session["current_speed_kmh"],
-            "normal_car_eta_minutes": session["normal_car_eta_minutes"],
-            "reroute_history": session["reroute_history"],
+            "session_id": s["session_id"],
+            "origin": s["origin"],
+            "destination": s["destination"],
+            "status": s["status"],
+            "current_position": s["current_position"],
+            "remaining_route": s["route"],
+            "previous_routes": s["previous_routes"],
+            "eta_minutes": s["eta_minutes"],
+            "remaining_distance_km": s["remaining_distance_km"],
+            "current_speed_kmh": s["current_speed_kmh"],
+            "normal_car_eta_minutes": s["normal_car_eta_minutes"],
+            "reroute_history": s["reroute_history"],
             "is_simulation": True,
         }
 
@@ -476,57 +470,74 @@ def get_dispatch_session(session_id: str, current_user=Depends(get_current_user)
 @router.post("/session/{session_id}/stop")
 def stop_dispatch_session(session_id: str, current_user=Depends(get_current_user)):
     with _state_lock:
-        session = _dispatch_sessions.get(session_id)
-        if not session:
+        s = _dispatch_sessions.get(session_id)
+        if not s:
             raise HTTPException(status_code=404, detail="Dispatch session not found.")
-        session["status"] = "Stopped"
+        s["status"] = "Stopped"
     return {"status": "Stopped", "session_id": session_id}
 
 
-@router.post("/simulate/jam")
-def simulate_jam(
-    req: SimulateJamRequest,
+# ── Jam Management Endpoints ───────────────────────────────────────────────────
+
+@router.post("/jams")
+def create_jam(
+    req: CreateJamRequest,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """
-    Demo/Simulation endpoint: injects a temporary traffic jam on an edge/location.
-    Never writes to the real incidents table unless also_report_incident=True.
-    """
-    edge_key, label = _resolve_edge_or_location(req.edge_or_location)
-    if edge_key is None:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Could not map '{req.edge_or_location}' to a road segment in Bengaluru graph.",
+    try:
+        (u, v, k), dist_m, road_name = road_graph.find_nearest_edge(
+            req.lat, req.lng, max_distance_m=1000.0
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
-    jam_id = f"sim_jam_{uuid.uuid4().hex[:8]}"
-    u, v = edge_key
-    mid_lat = (NODES[u]["lat"] + NODES[v]["lat"]) / 2.0
-    mid_lng = (NODES[u]["lng"] + NODES[v]["lng"]) / 2.0
+    g = road_graph.ensure_loaded()
+    coords = road_graph._edge_coords(g, u, v, g[u][v][k])
+    mid_pt = coords[len(coords) // 2]
 
-    jam_record = {
+    jam_id = f"jam_{uuid.uuid4().hex[:8]}"
+    jam = {
         "id": jam_id,
-        "edge_key": [u, v],
-        "location": label,
-        "lat": mid_lat,
-        "lng": mid_lng,
+        "edge_uv": [u, v],
+        "road_name": road_name,
+        "coords": coords,
+        "lat": mid_pt[0],
+        "lng": mid_pt[1],
+        "snap_distance_m": dist_m,
         "severity": req.severity,
-        "expires_at": time.time() + req.duration,
+        "duration_s": req.duration_s,
+        "expires_at": time.time() + req.duration_s,
         "is_simulation": True,
         "created_at": _now_iso(),
     }
 
     with _state_lock:
-        _simulated_jams[jam_id] = jam_record
+        _simulated_jams[jam_id] = jam
+        rerouted_sessions = []
+        on_active_route = False
+
+        for sid, s in _dispatch_sessions.items():
+            if s["status"] not in ("En route", "Rerouting"):
+                continue
+            rem_segs = s["route"]["segments"][s["segment_index"]:]
+            for seg in rem_segs:
+                if (seg["from_node"], seg["to_node"]) in ((u, v), (v, u)):
+                    on_active_route = True
+                    break
+            ev = check_and_reroute_session(
+                s, db, trigger_reason_hint=f"{req.severity.capitalize()} jam on {road_name}"
+            )
+            if ev:
+                rerouted_sessions.append({"session_id": sid, "event": ev})
 
     reported_incident = None
-    if req.also_report_incident:
+    if req.report_as_incident:
         inc = Incident(
             type="Heavy Traffic",
-            severity=req.severity,
-            location=u,
-            description=f"Reported jam on {label} (via Ambulance Simulation)",
+            severity="critical" if req.severity == "blocked" else ("high" if req.severity == "heavy" else "medium"),
+            location=road_name,
+            description=f"Reported {req.severity} jam on {road_name}",
             status="open",
         )
         db.add(inc)
@@ -534,86 +545,46 @@ def simulate_jam(
         db.refresh(inc)
         reported_incident = {"id": inc.id, "location": inc.location, "severity": inc.severity}
 
+    msg = (
+        f"Jam placed on {road_name}; reroute evaluated."
+        if on_active_route
+        else "Jam is not on the active route"
+    )
     return {
-        "status": "simulated_jam_active",
-        "is_simulation": True,
-        "jam": jam_record,
+        "jam": jam,
+        "on_active_route": on_active_route,
+        "rerouted_sessions": rerouted_sessions,
+        "message": msg,
         "reported_incident": reported_incident,
+        "is_simulation": True,
     }
 
 
-def check_and_reroute_session(session: Dict[str, Any], db: Optional[Session]) -> Optional[Dict[str, Any]]:
-    """
-    Evaluate whether the remaining route in `session` is blocked or slowed above
-    AMBULANCE_REROUTE_THRESHOLD (+30% by default). Recomputes from the ambulance's
-    CURRENT node (next node if mid-segment, or current_node) to destination.
-    Only switches if new ETA beats staying on current route by AMBULANCE_REROUTE_MARGIN_MIN.
-    """
-    route = session["route"]
-    nodes = route["nodes"]
-    seg_idx = session["segment_index"]
+@router.get("/jams")
+def list_jams(current_user=Depends(get_current_user)):
+    with _state_lock:
+        _prune_expired_jams()
+        return list(_simulated_jams.values())
 
-    if session["status"] in ("Arrived", "Stopped") or seg_idx >= len(nodes) - 1:
-        return None
 
-    # Recompute from the current/next node on the active path
-    current_start_node = nodes[seg_idx + 1] if session["segment_progress"] > 0.5 and seg_idx + 1 < len(nodes) else nodes[seg_idx]
-    remaining_nodes = nodes[nodes.index(current_start_node):]
+@router.delete("/jams/{jam_id}")
+def delete_jam(jam_id: str, current_user=Depends(get_current_user)):
+    with _state_lock:
+        removed = _simulated_jams.pop(jam_id, None)
+        if removed is None:
+            raise HTTPException(status_code=404, detail="Jam not found.")
+    return {"status": "deleted", "id": jam_id}
 
-    emg_graph, active_incidents, active_jams = build_routing_graph(db, is_emergency=True)
-    session["active_incidents"] = active_incidents
-    session["active_simulated_jams"] = active_jams
 
-    cur_rem_eta, trigger_reason, needs_reroute = _evaluate_remaining_route_time(
-        remaining_nodes, emg_graph, session["baseline_segment_times"]
-    )
-    if not needs_reroute:
-        return None
+@router.delete("/jams")
+def clear_all_jams(current_user=Depends(get_current_user)):
+    with _state_lock:
+        count = len(_simulated_jams)
+        _simulated_jams.clear()
+    return {"status": "cleared", "count": count}
 
-    new_route = find_fastest_route_astar(current_start_node, session["destination"], emg_graph, max_speed=120.0)
-    if new_route is None:
-        return None
 
-    new_eta = new_route["total_time_min"]
-    margin = settings.AMBULANCE_REROUTE_MARGIN_MIN
-
-    # Switch if current path is blocked OR new ETA beats staying by >= margin
-    if cur_rem_eta is None or (cur_rem_eta - new_eta) >= margin:
-        # Only count as a reroute if the path actually changed or current path was blocked
-        if cur_rem_eta is not None and new_route["nodes"] == remaining_nodes:
-            return None
-
-        old_eta = cur_rem_eta if cur_rem_eta is not None else session["eta_minutes"]
-        time_saved = round(max(0.0, old_eta - new_eta), 2)
-
-        reroute_event = {
-            "time": _now_iso(),
-            "reason": trigger_reason or "Traffic congestion detected ahead",
-            "from_node": current_start_node,
-            "old_eta_min": old_eta,
-            "new_eta_min": new_eta,
-            "time_saved_min": time_saved,
-            "old_nodes": remaining_nodes,
-            "new_nodes": new_route["nodes"],
-        }
-
-        session["previous_routes"].append(route)
-        session["route"] = new_route
-        session["segment_index"] = 0
-        session["segment_progress"] = 0.0
-        session["current_node"] = current_start_node
-        session["current_position"] = [NODES[current_start_node]["lat"], NODES[current_start_node]["lng"]]
-        session["eta_minutes"] = new_eta
-        session["remaining_distance_km"] = new_route["total_distance_km"]
-        session["baseline_segment_times"].update({
-            _edge_key(seg["from"], seg["to"]): seg["time"]
-            for seg in new_route["segments"]
-        })
-        session["reroute_history"].append(reroute_event)
-        return reroute_event
-
-    return None
-
+# ── WebSocket Live Movement ────────────────────────────────────────────────────
 
 def _authenticate_ws_token(token: Optional[str], db: Session) -> Optional[User]:
     if not token:
@@ -628,12 +599,124 @@ def _authenticate_ws_token(token: Optional[str], db: Session) -> Optional[User]:
     return db.query(User).filter(User.email == email).first()
 
 
+def _interpolate_along_polyline(coords: List[List[float]], progress: float) -> List[float]:
+    if not coords:
+        return [12.9716, 77.5946]
+    if len(coords) == 1 or progress <= 0.0:
+        return coords[0]
+    if progress >= 1.0:
+        return coords[-1]
+
+    # Compute cumulative lengths
+    cum = [0.0]
+    for i in range(len(coords) - 1):
+        d = haversine_m(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1])
+        cum.append(cum[-1] + d)
+    total = cum[-1]
+    if total <= 0.0:
+        return coords[0]
+
+    target = total * progress
+    for i in range(len(cum) - 1):
+        if cum[i] <= target <= cum[i + 1]:
+            span = cum[i + 1] - cum[i]
+            t = (target - cum[i]) / span if span > 0 else 0.0
+            lat = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t
+            lng = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t
+            return [round(lat, 6), round(lng, 6)]
+    return coords[-1]
+
+
+def advance_session_tick(session: Dict[str, Any], db: Optional[Session], tick_sec: float = 0.5) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    """
+    Advance a dispatch session by `tick_sec` simulated seconds.
+    Returns (reroute_event_if_any, tick_payload).
+    """
+    with _state_lock:
+        if session["status"] in ("Stopped", "Arrived"):
+            return None, {
+                "type": "status",
+                "status": session["status"],
+                "session_id": session["session_id"],
+                "is_simulation": True,
+            }
+
+        reroute_event = check_and_reroute_session(session, db)
+
+        segments = session["route"]["segments"]
+        seg_idx = session["segment_index"]
+
+        if seg_idx >= len(segments):
+            session["status"] = "Arrived"
+            session["eta_minutes"] = 0.0
+            session["remaining_distance_km"] = 0.0
+            session["current_speed_kmh"] = 0.0
+        else:
+            # Advance distance = simulated_speed (m/s) * tick_sec
+            sim_dist_remaining_m = 0.0
+            cur_seg = segments[seg_idx]
+            real_speed_mps = max(2.0, (cur_seg["speed_kmh"] / 3.6))
+            sim_advance_m = real_speed_mps * settings.AMBULANCE_SIM_SPEED_MULTIPLIER * tick_sec
+
+            while sim_advance_m > 0 and session["segment_index"] < len(segments):
+                seg = segments[session["segment_index"]]
+                seg_len = max(1.0, seg["length_m"])
+                rem_in_seg = seg_len * (1.0 - session["segment_progress"])
+                if sim_advance_m >= rem_in_seg:
+                    sim_advance_m -= rem_in_seg
+                    session["segment_index"] += 1
+                    session["segment_progress"] = 0.0
+                    session["current_node"] = seg["to_node"]
+                    session["current_position"] = seg["coords"][-1]
+                else:
+                    session["segment_progress"] += sim_advance_m / seg_len
+                    sim_advance_m = 0.0
+                    session["current_position"] = _interpolate_along_polyline(
+                        seg["coords"], session["segment_progress"]
+                    )
+
+            cur_idx = session["segment_index"]
+            cur_prog = session["segment_progress"]
+            rem_dist_m = 0.0
+            rem_time_s = 0.0
+            for idx in range(cur_idx, len(segments)):
+                s = segments[idx]
+                frac = (1.0 - cur_prog) if idx == cur_idx else 1.0
+                rem_dist_m += s["length_m"] * frac
+                rem_time_s += s["time_s"] * frac
+
+            session["remaining_distance_km"] = round(rem_dist_m / 1000.0, 2)
+            session["eta_minutes"] = round(rem_time_s / 60.0, 2)
+            session["current_speed_kmh"] = segments[cur_idx]["speed_kmh"] if cur_idx < len(segments) else 0.0
+
+            if cur_idx >= len(segments):
+                session["status"] = "Arrived"
+                session["eta_minutes"] = 0.0
+                session["remaining_distance_km"] = 0.0
+                session["current_speed_kmh"] = 0.0
+
+        tick_payload = {
+            "type": "tick",
+            "session_id": session["session_id"],
+            "status": session["status"],
+            "current_position": session["current_position"],
+            "current_node": session["current_node"],
+            "eta_minutes": session["eta_minutes"],
+            "remaining_distance_km": session["remaining_distance_km"],
+            "current_speed_kmh": session["current_speed_kmh"],
+            "normal_car_eta_minutes": session["normal_car_eta_minutes"],
+            "route": session["route"],
+            "previous_routes": session["previous_routes"],
+            "reroute_history": session["reroute_history"],
+            "active_incidents": session["active_incidents"],
+            "active_jams": session["active_jams"],
+            "is_simulation": True,
+        }
+        return reroute_event, tick_payload
+
+
 @router.websocket("/live/{session_id}")
 async def ambulance_live_ws(websocket: WebSocket, session_id: str, db: Session = Depends(get_db)):
-    """
-    JWT-protected WebSocket streaming simulated ambulance movement,
-    live incident/jam state, and automatic reroute events.
-    """
     token = websocket.query_params.get("token")
     if not token:
         auth_header = websocket.headers.get("authorization", "")
@@ -657,94 +740,22 @@ async def ambulance_live_ws(websocket: WebSocket, session_id: str, db: Session =
 
     try:
         while True:
-            with _state_lock:
-                if session["status"] in ("Stopped", "Arrived"):
-                    await websocket.send_json({
-                        "type": "status",
-                        "status": session["status"],
-                        "session_id": session_id,
-                        "is_simulation": True,
-                    })
-                    break
-
-                reroute_event = check_and_reroute_session(session, db)
-                if reroute_event:
-                    await websocket.send_json({
-                        "type": "reroute",
-                        "event": reroute_event,
-                        "route": session["route"],
-                        "previous_routes": session["previous_routes"],
-                        "is_simulation": True,
-                    })
-
-                segments = session["route"]["segments"]
-                seg_idx = session["segment_index"]
-
-                if seg_idx >= len(segments):
-                    session["status"] = "Arrived"
-                    session["eta_minutes"] = 0.0
-                    session["remaining_distance_km"] = 0.0
-                    session["current_speed_kmh"] = 0.0
-                else:
-                    seg = segments[seg_idx]
-                    seg_duration_sec = max(1.0, (seg["time"] * 60.0) / settings.AMBULANCE_SIM_SPEED_MULTIPLIER)
-                    step = tick_sec / seg_duration_sec
-                    session["segment_progress"] += step
-
-                    if session["segment_progress"] >= 1.0:
-                        session["segment_index"] += 1
-                        session["segment_progress"] = 0.0
-                        session["current_node"] = seg["to"]
-                        session["current_position"] = seg["to_coord"]
-                    else:
-                        p = session["segment_progress"]
-                        lat = seg["from_coord"][0] + (seg["to_coord"][0] - seg["from_coord"][0]) * p
-                        lng = seg["from_coord"][1] + (seg["to_coord"][1] - seg["from_coord"][1]) * p
-                        session["current_position"] = [round(lat, 6), round(lng, 6)]
-
-                    # Compute remaining distance & ETA
-                    rem_dist = 0.0
-                    rem_eta = 0.0
-                    cur_idx = session["segment_index"]
-                    cur_prog = session["segment_progress"]
-                    for idx in range(cur_idx, len(segments)):
-                        s = segments[idx]
-                        frac = (1.0 - cur_prog) if idx == cur_idx else 1.0
-                        rem_dist += s["distance"] * frac
-                        rem_eta += s["time"] * frac
-
-                    session["remaining_distance_km"] = round(rem_dist, 2)
-                    session["eta_minutes"] = round(rem_eta, 2)
-                    session["current_speed_kmh"] = seg["speed"] if cur_idx < len(segments) else 0.0
-
-                    if cur_idx >= len(segments):
-                        session["status"] = "Arrived"
-
-                payload = {
-                    "type": "tick",
-                    "session_id": session_id,
-                    "status": session["status"],
-                    "current_position": session["current_position"],
-                    "current_node": session["current_node"],
-                    "eta_minutes": session["eta_minutes"],
-                    "remaining_distance_km": session["remaining_distance_km"],
-                    "current_speed_kmh": session["current_speed_kmh"],
-                    "normal_car_eta_minutes": session["normal_car_eta_minutes"],
-                    "route": session["route"],
-                    "previous_routes": session["previous_routes"],
-                    "reroute_history": session["reroute_history"],
-                    "active_incidents": session["active_incidents"],
-                    "active_simulated_jams": session["active_simulated_jams"],
+            reroute_event, payload = advance_session_tick(session, db, tick_sec=tick_sec)
+            if reroute_event:
+                await websocket.send_json({
+                    "type": "reroute",
+                    "event": reroute_event,
+                    "route": payload.get("route"),
+                    "previous_routes": payload.get("previous_routes"),
                     "is_simulation": True,
-                }
-
+                })
             await websocket.send_json(payload)
-            if payload["status"] == "Arrived":
+            if payload.get("status") in ("Arrived", "Stopped"):
                 break
             await asyncio.sleep(tick_sec)
     except WebSocketDisconnect:
         pass
     finally:
         with _state_lock:
-            if session["status"] == "En route":
+            if session["status"] in ("En route", "Rerouting"):
                 session["status"] = "Stopped"
